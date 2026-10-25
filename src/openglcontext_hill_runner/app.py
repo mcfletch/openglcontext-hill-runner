@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 from OpenGLContext import renderoptions
-from OpenGLContext.audio import scene as audioscene
+from OpenGLContext.audio.settings import settings_for
 from OpenGLContext.character import CharacterModel
 from OpenGLContext.context import Context, getCurrentContext
 from OpenGLContext.contextdefinition import ContextDefinition
@@ -120,7 +120,9 @@ class RunnerContext(RecordingMixin, Context):
         self.model = CharacterModel.load(os.path.join(content.assets_directory(), 'runner.glb'))
         # The skin takes its pose from the mixer's arrays, and nothing reads a joint's node.
         self.model.mixer.pose_write = 'exposed'
-        self.mixer = Sounds(audioscene.engine_for(self) if self.sound else None)
+        if not self.sound:
+            settings_for(self).enabled = 0
+        self.mixer = Sounds(self.audio)
         self.hud = RunHud()
         self.addHUDLayer(self.hud.layer)
         self.treasure = TreasureField(self.look)

@@ -133,7 +133,7 @@ trail carries its runner onto the nearest path of it.
 | Grass, ferns, nettles, flowers on the forest floor | `GroundCover`, from the forest demo's art: the grass and the other plants as two nodes (`groundcover`) |
 | Chase camera | `OpenGLContext.move.followcam.FollowCamera` |
 | HUD, with the edge shading of damage; main, pause and end-of-run screens | `OpenGLContext.ui.hudwidgets` (`DamageIndicator`: `level`, `hurt_all`), `OpenGLContext.ui` panels |
-| Music, footsteps, grunt, slide, coins | the engine's audio mixer, through `audioscene.engine_for` |
+| Music, footsteps, grunt, slide, coins | `context.audio` (`OpenGLContext.audio.manager.Audio`): `play` with `gain`, `rate`, `priority` and `loop`, and `muffle` for the pause screen |
 
 ## How it is put together
 

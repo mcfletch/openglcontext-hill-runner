@@ -1,16 +1,16 @@
-"""The game's sounds, played through the window's audio engine.
+"""The game's sounds, played through the context's audio.
 
-The engine's mixer does the mixing: it holds the voices, drops the least
-important when they run out, and muffles its whole output on request.
-:class:`Sounds` says which files play, how loud, and which matter most.
+The engine's :class:`~OpenGLContext.audio.manager.Audio` does the mixing: it holds the
+voices, drops the least important when they run out, and muffles its whole output on
+request. :class:`Sounds` says which files play, how loud, and which matter most.
 
-``engine`` is what :func:`OpenGLContext.audio.scene.engine_for` answers for a
-context: an object whose ``play`` returns a handle, or ``None`` where sound is
-switched off or the machine has no device, in which case the game is silent.
+``audio`` is the window's ``context.audio``, or any other :class:`Audio`. Where the
+player has switched sound off, :class:`Sounds` plays nothing and the game is silent.
 """
 import os
 from collections.abc import Iterable
-from typing import Any
+
+from OpenGLContext.audio.manager import Audio, Voice
 
 from openglcontext_hill_runner import content
 from openglcontext_hill_runner.cues import MUSIC, Sound
@@ -25,9 +25,9 @@ PAUSE_MUFFLE = 0.8
 class Sounds:
     """Plays one-shot sounds and the looping soundtrack."""
 
-    def __init__(self, engine: Any) -> None:
-        self.engine = engine
-        self._music: Any = None
+    def __init__(self, audio: Audio) -> None:
+        self.audio = audio
+        self._music: Voice | None = None
 
     @staticmethod
     def path(name: str) -> str:
@@ -36,21 +36,21 @@ class Sounds:
 
     def play(self, sounds: Iterable[Sound]) -> None:
         """Play each of ``sounds`` once."""
-        if self.engine is None:
+        if not self.audio.enabled:
             return
         for sound in sounds:
-            self.engine.play(self.path(sound.name), gain=sound.gain, rate=sound.rate)
+            self.audio.play(self.path(sound.name), gain=sound.gain, rate=sound.rate)
 
     def start_music(self) -> None:
         """Start the soundtrack, once; it loops until :meth:`stop`."""
-        if self.engine is not None and self._music is None:
-            self._music = self.engine.play(self.path(MUSIC), gain=MUSIC_GAIN, loop=True,
+        if self.audio.enabled and self._music is None:
+            self._music = self.audio.play(self.path(MUSIC), gain=MUSIC_GAIN, loop=True,
                                           priority=MUSIC_PRIORITY)
 
     def pause(self, paused: bool) -> None:
         """Muffle everything for a pause screen, or clear it."""
-        if self.engine is not None:
-            self.engine.muffle = PAUSE_MUFFLE if paused else 0.0
+        if self.audio.enabled:
+            self.audio.muffle = PAUSE_MUFFLE if paused else 0.0
 
     def stop(self) -> None:
         """Stop the music."""
