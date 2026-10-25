@@ -1,17 +1,30 @@
-"""The point the camera follows: the runner, a little ahead, with sideways moves softened. No GL."""
+"""The camera behind the runner: the engine's follow camera, set for this hill, and the one rule
+the caves add. No GL.
+
+:class:`~OpenGLContext.move.followcam.FollowCamera` does the following: the look point glides to
+a point a little ahead of the runner, the camera stands back from it and further back the faster
+the runner goes, and the arm is shortened to what a sphere swept along it meets (the ground, the
+walls and roof of a tunnel, a wall across the path). :class:`Chase` points the arm along the
+runner's path, and under a low roof ducks the camera below it, to the side of the runner once it
+has sunk so that the runner does not hide what is ahead.
+"""
 import math
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
+from OpenGLContext.move.followcam import FollowCamera, Sweep
 
 from openglcontext_hill_runner import course as c
-from openglcontext_hill_runner.landscape import Landscape
-from openglcontext_hill_runner.runner import Runner
+from openglcontext_hill_runner.game import Game
+from openglcontext_hill_runner.runner import MAX_SPEED
 
 #: Metres ahead of the runner that the camera looks, and above the ground.
 LOOK_AHEAD = 3.0
 HEIGHT = 1.1
-#: How quickly the view eases toward the runner after a hop, per second.
-SWAY_RATE = 7.0
+#: Seconds the look point takes to glide to the point it follows, which is also the seconds of the
+#: runner's velocity it is moved ahead by, so that it keeps no lag at a steady speed.
+SMOOTH_TIME = 0.15
 #: The part of a jump's height that lifts the view.
 JUMP_LIFT = 0.5
 #: How far ahead the trail's heading is measured, in metres.
@@ -20,21 +33,19 @@ HEADING_AHEAD = 6.0
 #: far above it, in metres: above head height, with the runner's feet at the bottom of the frame.
 CAMERA_BACK = 5.1
 CAMERA_UP = 2.5
-#: Under a ceiling the camera stands this far below it at most, and no lower than MIN_UP above the
-#: point it looks at. It glides to the height the ceiling ahead allows, a critically damped move
-#: that takes SMOOTH_TIME seconds to cover most of the way, and it starts as soon as the lowest
-#: ceiling within LEAD_TIME seconds of running ahead of the camera comes down, and no later than
-#: the ceiling reaches it: it never stands higher than the ceiling over the next AHEAD_OF_CAMERA
-#: metres allows.
-CEILING_CLEARANCE = 0.75
-MIN_UP = 0.0
 #: The follow camera stands this much further off at full speed, as a fraction of its offset.
 PULL_BACK_MAX = 0.08
+#: Under a ceiling the camera stands this far below it at most. It glides to the height the ceiling
+#: ahead allows, a critically damped move that takes CEILING_TIME seconds to cover most of the way,
+#: and it starts as soon as the lowest ceiling within LEAD_TIME seconds of running ahead of the
+#: camera comes down, and no later than the ceiling reaches it: it never stands higher than the
+#: ceiling over the next AHEAD_OF_CAMERA metres allows.
+CEILING_CLEARANCE = 0.75
 #: The camera stands at least this far above the floor beneath it, which on a slope or toward the
-#: side of a tunnel is higher than the floor at the point looked at, and wins over the ceiling where
-#: there is no room for both.
+#: side of a tunnel is higher than the floor at the point looked at, and wins over the ceiling
+#: where there is no room for both.
 FLOOR_CLEARANCE = 1.0
-SMOOTH_TIME = 0.45
+CEILING_TIME = 0.45
 LEAD_TIME = 0.9
 AHEAD_OF_CAMERA = 2.5
 #: Where the camera has sunk to head height behind the runner, the runner fills the view along the
@@ -45,118 +56,119 @@ AHEAD_OF_CAMERA = 2.5
 SIDE_STEP = 1.1
 LOOK_ASIDE = 1.2
 SIDE_SINKING = 0.8
-
-
-#: The floor under the camera is looked up for this many metres of the run at a time, over the
-#: ground the camera will stand over for all of them.
-FLOOR_STALE = 2.0
+#: Metres ahead of the camera whose ground it is kept above.
+FLOOR_AHEAD = 2.0
+#: The sphere the arm is swept with, and the shortest the arm is, in metres.
+AVOID_RADIUS = 0.25
+MIN_ARM = 2.0
 
 
 class Chase:
-    """Works out where the camera looks, from the runner, each frame."""
+    """Works out where the camera is, from the runner, each frame.
 
-    def __init__(self, runner: Runner, land: "Landscape | None" = None) -> None:
-        self.runner = runner
-        #: Where the floor is under the camera; without it the path's ground height is used.
-        self.land = land
-        self._x = runner.x
-        self._distance = runner.distance
-        self._up = CAMERA_UP
-        self._rising = 0.0
-        #: The path and the distance the floor under the camera was last looked up at, and what it was.
-        self._floor: tuple[int, float, float] | None = None
+    ``sweep`` is how far a sphere goes before it meets something, as a physics service's
+    ``sweep_sphere`` answers (see :class:`~OpenGLContext.move.followcam.FollowCamera`), and
+    ``platform`` the view platform :meth:`apply` moves.
+    """
 
-    def advance(self, dt: float) -> tuple[float, float, float]:
-        """Move ``dt`` seconds on; returns the point to look at.
+    def __init__(self, game: Game, platform: Any = None, sweep: Sweep | None = None,
+                 ground: Callable[[float, float], float] | None = None) -> None:
+        self.game = game
+        #: The height of the floor at ``x`` across the hill and ``d`` metres down it, which the
+        #: camera is kept above; the game's world has it.
+        self.ground = ground if ground is not None else game.world.ground
+        self.camera = FollowCamera(
+            platform, offset=(0.0, CAMERA_UP, CAMERA_BACK), pull_back=PULL_BACK_MAX,
+            pull_back_speed=MAX_SPEED, look_ahead=SMOOTH_TIME, smooth_time=SMOOTH_TIME,
+            sweep=sweep, avoid_radius=AVOID_RADIUS, min_arm=MIN_ARM)
+        self.camera.constrain(self._duck)
+        self._dt = 0.0
+        #: How far the camera has sunk below where it stands in the open, and how fast it is sinking.
+        self._sink = 0.0
+        self._sinking = 0.0
 
-        The view is carried along with the path the runner is on, wherever it wanders or draws
-        away to, and eases toward the runner for a hop.
-        """
-        runner = self.runner
-        course = runner.course
-        self._x += (course.lane_x(runner.lane, runner.distance)
-                    - course.lane_x(runner.lane, self._distance))
-        self._distance = runner.distance
-        self._x += (runner.x - self._x) * (1.0 - math.exp(-SWAY_RATE * dt))
+    def advance(self, dt: float) -> None:
+        """Move the camera on ``dt`` seconds: the point to look at, the glide to it and the rule."""
+        runner = self.game.runner
         ahead = runner.distance + LOOK_AHEAD
-        along = course.lane_x(runner.lane, ahead) - course.lane_x(runner.lane, runner.distance)
+        along = runner.course.lane_x(runner.lane, ahead) - runner.course.lane_x(
+            runner.lane, runner.distance)
         height = float(c.ground_height(ahead)) + HEIGHT + JUMP_LIFT * runner.height
-        floor = self._floor_under_camera() + FLOOR_CLEARANCE - height
-        self._glide(self._room(height, max(AHEAD_OF_CAMERA, runner.speed * LEAD_TIME)),
-                    self._room(height, AHEAD_OF_CAMERA), floor, dt)
-        return (float(self._x + along) - LOOK_ASIDE * self.sunk(), height, -ahead)
+        across = (runner.course.lane_x(runner.lane, ahead + 1.0)
+                  - runner.course.lane_x(runner.lane, ahead)) * runner.speed
+        fall = float(c.ground_height(ahead + 1.0) - c.ground_height(ahead)) * runner.speed
+        self._dt = dt
+        self.camera.target((runner.x + along, height, -ahead), velocity=(across, fall, -runner.speed))
+        self.camera.advance(dt, runner.speed)
 
-    def _glide(self, wanted: float, limit: float, floor: float, dt: float) -> None:
-        """Move the camera's height toward ``wanted``, never above ``limit`` nor below ``floor``."""
-        wanted = max(wanted, floor)
-        omega = 2.0 / SMOOTH_TIME
-        x = omega * dt
-        damping = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
-        change = self._up - wanted
-        carried = (self._rising + omega * change) * dt
-        self._rising = (self._rising - omega * carried) * damping
-        self._up = wanted + (change + carried) * damping
-        if self._up > limit:
-            self._up, self._rising = limit, min(self._rising, 0.0)
-        if self._up < floor:
-            self._up, self._rising = floor, max(self._rising, 0.0)
-
-    def _floor_under_camera(self) -> float:
-        """The highest the floor is anywhere the camera may be, from the path's own line to
-        SIDE_STEP to the right of it and from CAMERA_BACK to as far back as it pulls at full
-        speed. The follow camera scales its whole offset by the pull-back.
-
-        Looked up for the next :data:`FLOOR_STALE` metres of the run at once, which the ground
-        sampled reaches as far ahead as, and kept until the run has gone that far, changes path or
-        goes back.
-        """
-        runner = self.runner
-        held = self._floor
-        if (held is not None and self.land is not None and held[0] == runner.lane
-                and 0.0 <= runner.distance - held[1] < FLOOR_STALE):
-            return held[2]
-        turn = self.heading()
-        back = CAMERA_BACK * np.array([1.0, 1.0 + 0.5 * PULL_BACK_MAX, 1.0 + PULL_BACK_MAX])
-        d = runner.distance + LOOK_AHEAD - back * math.cos(turn)
-        if self.land is None:
-            return float(np.max(c.ground_height(d)))
-        d = (d[:, None] + np.array([0.0, 0.5 * FLOOR_STALE, FLOOR_STALE])[None, :]).ravel()
-        path = np.array([runner.course.lane_x(runner.lane, float(at)) for at in d])
-        side = SIDE_STEP * (1.0 + PULL_BACK_MAX) * np.array([0.0, 0.5, 1.0])
-        x = (path[:, None] + side[None, :]).ravel()
-        floor = float(np.max(self.land.footing(x, np.repeat(d, len(side)))))
-        self._floor = (runner.lane, runner.distance, floor)
-        return floor
-
-    def _room(self, looking_at: float, reach: float) -> float:
-        """How far above ``looking_at`` the camera may stand: as high as it likes in the open,
-        and under a ceiling clear of the lowest of it from the camera to ``reach`` metres past
-        it."""
-        runner = self.runner
-        first = runner.distance + LOOK_AHEAD - CAMERA_BACK
-        spots = first + np.linspace(0.0, reach, max(9, int(reach / 0.5) + 1))
-        roof = np.asarray(runner.course.ceiling(spots))
-        if not np.isfinite(roof).any():
-            return CAMERA_UP
-        lowest = float((np.asarray(c.ground_height(spots)) + roof).min())
-        return max(MIN_UP, min(CAMERA_UP, lowest - CEILING_CLEARANCE - looking_at))
+    def apply(self) -> None:
+        """Put the camera where it is on the platform."""
+        self.camera.apply()
 
     def heading(self) -> float:
         """Which way the runner's path runs, in radians turned to the right of straight down the hill."""
-        runner = self.runner
+        runner = self.game.runner
         course, d = runner.course, runner.distance
         return math.atan((course.lane_x(runner.lane, d + HEADING_AHEAD)
                           - course.lane_x(runner.lane, d)) / HEADING_AHEAD)
 
-    def camera_offset(self) -> tuple[float, float, float]:
-        """Where the camera stands, from the point it looks at: behind it along the runner's
-        path, and to the right of the path by SIDE_STEP once sunk. The point looked at has moved
-        LOOK_ASIDE to the left, which the offset also covers."""
-        turn = self.heading()
-        return (-CAMERA_BACK * math.sin(turn) + (SIDE_STEP + LOOK_ASIDE) * self.sunk(), self._up,
-                CAMERA_BACK * math.cos(turn))
-
     def sunk(self) -> float:
         """How far the camera has sunk under a ceiling, from 0 in the open to 1 at SIDE_SINKING
         metres down."""
-        return min(1.0, max(0.0, (CAMERA_UP - self._up) / SIDE_SINKING))
+        return min(1.0, max(0.0, self._sink / SIDE_SINKING))
+
+    # -- the rule the caves add --
+    def _duck(self, eye: np.ndarray, look: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The camera behind the runner along its path, as low as the roof over it needs, and
+        stepped aside once it has sunk."""
+        arm = eye - look
+        back = math.hypot(float(arm[0]), float(arm[2]))
+        turn = self.heading()
+        horizontal = np.array([-back * math.sin(turn), 0.0, back * math.cos(turn)])
+        open_air = float(arm[1])
+        camera = float(look[2]) + float(horizontal[2])
+        speed = self.game.runner.speed
+        wanted = self._room(float(look[1]), -camera, open_air, max(AHEAD_OF_CAMERA, speed * LEAD_TIME))
+        limit = self._room(float(look[1]), -camera, open_air, AHEAD_OF_CAMERA)
+        floor = self._floor_under(float(look[0] + horizontal[0]), camera) + FLOOR_CLEARANCE - float(look[1])
+        self._glide(open_air - max(wanted, floor), open_air - limit, open_air - floor)
+        sunk = self.sunk()
+        side = np.array([SIDE_STEP + LOOK_ASIDE, 0.0, 0.0]) * sunk
+        looking = look - np.array([LOOK_ASIDE, 0.0, 0.0]) * sunk
+        return looking + horizontal + side + np.array([0.0, open_air - self._sink, 0.0]), looking
+
+    def _room(self, looking_at: float, camera_at: float, open_air: float, reach: float) -> float:
+        """How far above ``looking_at`` the camera may stand: as high as it likes in the open, and
+        under a ceiling clear of the lowest of it from the camera, at ``camera_at`` metres down the
+        hill, to ``reach`` metres past it."""
+        spots = camera_at + np.linspace(0.0, reach, max(9, int(reach / 0.5) + 1))
+        roof = np.asarray(self.game.runner.course.ceiling(spots))
+        if not np.isfinite(roof).any():
+            return open_air
+        lowest = float((np.asarray(c.ground_height(spots)) + roof).min())
+        return max(0.0, min(open_air, lowest - CEILING_CLEARANCE - looking_at))
+
+    def _floor_under(self, x: float, z: float) -> float:
+        """The highest ground the camera may be over in the next few metres: at ``x`` across the
+        hill and ``z`` along it, from a metre behind to FLOOR_AHEAD metres on, and as far to the
+        side as it steps."""
+        ground = self.ground
+        d = -z
+        reach = SIDE_STEP * (1.0 + PULL_BACK_MAX)
+        return max(ground(x + across, d + along)
+                   for across in (0.0, reach) for along in (-1.0, 0.0, FLOOR_AHEAD))
+
+    def _glide(self, wanted: float, least: float, most: float) -> None:
+        """Move the sink toward ``wanted`` metres, no less than ``least`` and no more than ``most``:
+        a critically damped spring, exact for a constant ``wanted``."""
+        omega = 2.0 / CEILING_TIME
+        x = omega * self._dt
+        damping = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+        change = self._sink - wanted
+        carried = (self._sinking + omega * change) * self._dt
+        self._sinking = (self._sinking - omega * carried) * damping
+        self._sink = wanted + (change + carried) * damping
+        if self._sink < least:
+            self._sink, self._sinking = least, max(self._sinking, 0.0)
+        if self._sink > most:
+            self._sink, self._sinking = most, min(self._sinking, 0.0)

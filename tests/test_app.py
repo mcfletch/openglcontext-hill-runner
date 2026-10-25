@@ -549,7 +549,7 @@ class Under(RunnerContext):
     def _start(self, seed):
         super()._start(seed)
         cave = self.land.course.caves_between(0.0, 20000.0)[0]
-        self.session.game.runner.distance = (cave.start + cave.end) / 2 - 40.0
+        self.session.place((cave.start + cave.end) / 2 - 40.0)
         self._breathe()
 
     def OnIdle(self, *arguments):
@@ -598,9 +598,9 @@ class Watching(RunnerContext):
         if self.frames == 80:
             runner = self.session.game.runner
             hit = self.physics.raycast((runner.x, runner.height + 100.0, -runner.distance),
-                                       (0.0, -1.0, 0.0), 300.0)
+                                       (0.0, -1.0, 0.0), 300.0, skip=runner.character.body)
             floor = float(self.land.footing(runner.x, runner.distance))
-            print('CHUNKS', self.bodies.chunks, 'GROUND', abs(hit.point[1] - floor) < 0.1,
+            print('CHUNKS', self.session.bodies.chunks, 'GROUND', abs(hit.point[1] - floor) < 0.1,
                   'STEPPED', self.physics.world.step_count > 0, flush=True)
         return super().OnIdle(*arguments)
 

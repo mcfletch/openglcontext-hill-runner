@@ -1,14 +1,20 @@
-"""A run: the runner on the course, what it collects and what ends it. No GL."""
+"""A run: the runner on the course, what it collects and what ends it. No GL.
+
+The rules run in the physics world's fixed steps. Before each step the runner moves (its
+character, the speed, the path), and after it the rules look at where it is: what it takes, what
+it hits, and whether it has got up. A step at full speed carries the runner 0.2 m, and an
+obstacle is under a metre deep.
+"""
 import enum
-import math
+from typing import Any
+
+from OpenGLContext.physics.callbacks import physics_callback
+from OpenGLContext.physics.handlers import Handler
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner.events import Event
-from openglcontext_hill_runner.runner import Runner
-
-#: The longest stretch of time simulated in one piece. At full speed the runner
-#: covers 24 m a second, and an obstacle is under a metre deep.
-MAX_STEP = 1.0 / 120.0
+from openglcontext_hill_runner.runner import GRAVITY, Runner
+from openglcontext_hill_runner.world import World
 #: Half the width of the runner's body, and of its depth along the track.
 BODY_HALF_WIDTH = 0.15
 BODY_HALF_DEPTH = 0.25
@@ -45,15 +51,39 @@ class State(enum.Enum):
 
 
 class Game:
-    """One run down the hill."""
+    """One run down the hill.
 
-    def __init__(self, course: c.Course) -> None:
+    ``world`` is the physics world the runner's body lives in and whose fixed steps the rules run
+    in; a game with none has a world of its own with level ground.
+    """
+
+    def __init__(self, course: c.Course, world: World | None = None) -> None:
         self.course = course
+        self.world = world if world is not None else World.level(GRAVITY)
+        physics = self.world.physics
+        #: The step hooks that run the rules; they end with the game.
+        self._hooks: list[Handler | None] = [
+            physics.addEventHandler('before-step', function=self._before_step),
+            physics.addEventHandler('after-step', function=self._after_step)]
+        self._heard: list[Event] = []
+        self._halted = False
+        self._ticked = 0.0
+        self._failure: Exception | None = None
         self.restart()
+
+    def close(self) -> None:
+        """Stop the rules, take the runner out of the world, and close the world if it is the game's."""
+        for hook in self._hooks:
+            if hook is not None:
+                hook.cancel()
+        self.runner.character.remove()
+        self.world.close()
 
     def restart(self) -> None:
         """Back to the start line with nothing collected."""
-        self.runner = Runner(self.course)
+        if hasattr(self, 'runner'):
+            self.runner.character.remove()
+        self.runner = Runner(self.course, world=self.world)
         self.state = State.RUNNING
         #: Coins in hand: a pickup adds its value, and a hit takes :data:`CONTINUE_COST`.
         self.coins = 0
@@ -68,6 +98,7 @@ class Game:
         self._down_for = 0.0
         self._taken: set[tuple[int, int]] = set()
         self._picked: list[c.Coin] = []
+        self._halted = False
 
     @property
     def recovering(self) -> bool:
@@ -94,31 +125,71 @@ class Game:
         return picked
 
     def advance(self, dt: float) -> list[Event]:
-        """Run for ``dt`` seconds; returns what happened, in order."""
-        heard: list[Event] = []
+        """Run for ``dt`` seconds; returns what happened, in order.
+
+        The world steps the whole fixed steps ``dt`` holds, the rules run in each, and a hit ends
+        the rules for the steps of the frame that are left.
+        """
+        self._heard = []
+        self._halted = False
+        self._ticked = 0.0
+        self.world.advance(dt)
+        failure, self._failure = self._failure, None
+        if failure is not None:
+            raise failure
+        self.runner.animate(self._ticked)
+        self._heard += self.runner.drain_events()
+        return self._heard
+
+    # -- the fixed steps --
+    @physics_callback
+    def _before_step(self, step: Any) -> None:
+        """The runner moves: on its way, or lying where it fell."""
+        self._ticked += step.dt
+        if self._halted or self._failure is not None:
+            return
+        try:
+            if self.state is State.RUNNING:
+                self.runner.advance(step.dt)
+            else:
+                self.runner.rest(step.dt)
+        except Exception as error:  # noqa: BLE001 raised again from advance(), outside the step
+            self._failure = error
+
+    @physics_callback
+    def _after_step(self, step: Any) -> None:
+        """The rules look at where the runner is."""
+        if self._halted or self._failure is not None:
+            return
+        try:
+            self._heard += self._rules(step.dt)
+        except Exception as error:  # noqa: BLE001 raised again from advance(), outside the step
+            self._failure = error
+
+    def _rules(self, dt: float) -> list[Event]:
+        """The rules for one step of ``dt`` seconds."""
         if self.state is State.DOWN:
             return self._get_up(dt)
+        heard: list[Event] = []
         if self.state is not State.RUNNING:
             return heard
-        steps = max(1, math.ceil(dt / MAX_STEP))
-        for _ in range(steps):
-            self.runner.advance(dt / steps)
-            heard += self.runner.drain_events()
-            heard += self._collect()
-            if self._hit():
-                self.hits += 1
-                self._knock_back()
-                self.runner.knock_down()
-                if self.coins < CONTINUE_COST:
-                    self.state = State.CRASHED
-                    heard.append(Event.CRASH)
-                else:
-                    self.state = State.DOWN
-                    self._down_for = STUMBLE_TIME
-                    self.owed = CONTINUE_COST
-                    self._due = 0.0
-                    heard.append(Event.HIT)
-                break
+        heard += self.runner.drain_events()
+        heard += self._collect()
+        if self._hit():
+            self.hits += 1
+            self._knock_back()
+            self.runner.knock_down()
+            if self.coins < CONTINUE_COST:
+                self.state = State.CRASHED
+                self.runner.character.dead = True
+                heard.append(Event.CRASH)
+            else:
+                self.state = State.DOWN
+                self._down_for = STUMBLE_TIME
+                self.owed = CONTINUE_COST
+                self._due = 0.0
+                heard.append(Event.HIT)
+            self._halted = True
         return heard
 
     # -- rules --

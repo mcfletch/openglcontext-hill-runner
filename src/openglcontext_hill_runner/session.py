@@ -1,71 +1,93 @@
-"""One run, advanced a frame at a time: the rules, the pilot, the cues, where the runner
-stands and where the camera is. No GL.
+"""One run, advanced a frame at a time: the rules, the pilot, the sounds, the physics world and
+the camera. No GL.
 
-The window's frame is this plus drawing: it gives :meth:`Session.step` the time that passed
-and copies what comes back onto the model, the mixer and the camera.
+The window's frame is this plus drawing: it gives :meth:`Session.step` the time that passed and
+plays the sounds that come back. The runner's body is a character in the physics world, which
+moves its model; the camera is :attr:`Session.chase`.
 """
-import math
 from dataclasses import dataclass, field
+from typing import Any
 
-from openglcontext_hill_runner import course as c
+from OpenGLContext.character.locomotion import ClipMap
+from OpenGLContext.physics.service import Physics
+
 from openglcontext_hill_runner import cues
+from openglcontext_hill_runner import world as w
 from openglcontext_hill_runner.bodies import HillBodies
 from openglcontext_hill_runner.chase import Chase
+from openglcontext_hill_runner.events import Event
 from openglcontext_hill_runner.game import Game, State
 from openglcontext_hill_runner.landscape import Landscape
 from openglcontext_hill_runner.pilot import Pilot
-from openglcontext_hill_runner.runner import HOP_TIME
+from openglcontext_hill_runner.runner import GRAVITY
 
 #: Seconds the fall is shown before the end-of-run screen.
 GAME_OVER_DELAY = 1.4
-#: How hard a footfall sounds.
-FOOTSTEP_GAIN = 0.6
 #: The longest time a frame may run for, in seconds: a stall in the window does not throw the
 #: runner down the hill.
-MAX_FRAME = 0.05
-#: How much of the hill's slope the runner tips into, and how far it leans into a hop, in radians.
-SLOPE_LEAN = 0.6
-HOP_LEAN = 0.35
+MAX_FRAME = w.LONGEST_FRAME
 
 
 @dataclass
 class Frame:
-    """What one step of a session asks the window to show and play."""
+    """What one step of a session asks the window to play and show."""
 
     #: The seconds the step ran for.
     dt: float
-    pose: cues.Pose
     sounds: list[cues.Sound]
-    #: Where the camera looks, and where it stands relative to that.
-    target: tuple[float, float, float]
-    camera_offset: tuple[float, float, float]
-    #: Where the runner stands in the world, and how it is turned: to the right of straight down
-    #: the hill by ``heading``, tipped by ``pitch`` to the slope, rolled by ``lean`` into a hop
-    #: (all in radians).
-    position: tuple[float, float, float]
-    heading: float
-    pitch: float
-    lean: float
-    events: list = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)
 
 
 class Session:
-    """A run on a landscape, played by the keys or, with ``demo``, by the pilot."""
+    """A run on a landscape, played by the keys or, with ``demo``, by the pilot.
 
-    def __init__(self, land: Landscape, demo: bool = False,
-                 bodies: HillBodies | None = None) -> None:
+    ``physics`` is the world the run happens in, the window's ``physics``; a session with none
+    has a world of its own. ``model`` is the runner's :class:`CharacterModel`, which the engine's
+    animation plays, and ``clips`` the :class:`ClipMap` that says how. ``walls`` is where the
+    tunnels' meshes are as the tiles arrive, and ``platform`` the camera the window shows.
+    """
+
+    def __init__(self, land: Landscape, demo: bool = False, physics: Physics | None = None,
+                 model: Any = None, clips: ClipMap | None = None, walls: Any = None,
+                 platform: Any = None) -> None:
         self.land = land
-        #: The hill's bodies in the physics world, kept near the runner; None for a run with none.
-        self.bodies = bodies
         self.course = land.course
-        self.game = Game(self.course)
-        self.chase = Chase(self.game.runner, land)
-        self.footsteps = cues.Footsteps()
+        self.physics = physics if physics is not None else Physics(w.definition(GRAVITY))
+        #: The hill's bodies in the physics world, kept near the runner.
+        self.bodies = HillBodies(self.physics, land, walls)
+        self.bodies.update(0.0)
+        self.world = w.World(self.physics, ground=self.bodies.footing, model=model, clips=clips,
+                             owned=physics is None)
+        self.game = Game(self.course, self.world)
+        self.chase = Chase(self.game, platform, sweep=self._sweep)
         self.pilot = Pilot(self.game) if demo else None
         self._crashed_for = 0.0
-        self._last_x = self.game.runner.x
-        if bodies is not None:
-            bodies.update(self.game.runner.distance)
+        self.chase.advance(0.0)
+
+    def _sweep(self, origin: Any, direction: Any, distance: float, radius: float) -> float | None:
+        """How far a sphere goes before it meets something that is not the runner or the ground.
+
+        The ground is left out because the camera's rule keeps it above the ground, and stepping a
+        sphere along an arm against a height field costs more than the rest of the frame.
+        """
+        return self.physics.sweep_sphere(
+            origin, direction, distance, radius,
+            skip=[self.game.runner.character.body, *self.bodies.grounds])
+
+    def close(self) -> None:
+        """Take the run out of the physics world, and close the world if the session made it."""
+        self.game.close()
+        self.bodies.close()
+        self.world.close()
+
+    def place(self, distance: float) -> None:
+        """Start the run ``distance`` metres down the hill: the hill's bodies made there, the runner
+        standing on it and the camera behind it."""
+        self.bodies.update(distance)
+        self.game.runner.place(distance)
+        self.chase.advance(0.0)
+        self.chase.camera.snap()
+        self.chase.advance(0.0)
 
     @property
     def demo(self) -> bool:
@@ -90,25 +112,13 @@ class Session:
         game = self.game
         if self.pilot is not None and game.state is State.RUNNING:
             self.pilot.drive()
-        events = game.advance(dt)
-        if self.bodies is not None:
-            for coin in game.drain_picked():
-                self.bodies.took(coin)
-            self.bodies.update(game.runner.distance)
         # The runner's own commands (a jump asked for between frames) are heard
         # with the frame that carries them out.
-        sounds = cues.sounds_for(events)
-        if self.footsteps.advance(dt, game):
-            sounds.append(cues.Sound(cues.STEP, FOOTSTEP_GAIN))
+        events = game.advance(dt)
+        for coin in game.drain_picked():
+            self.bodies.took(coin)
+        self.bodies.update(game.runner.distance)
         if game.state is State.CRASHED:
             self._crashed_for += dt
-        runner = game.runner
-        d = runner.distance
-        fall = (c.ground_height(d - 1.0) - c.ground_height(d + 1.0)) / 2.0
-        sideways = (runner.x - self._last_x) / dt if dt > 0 else 0.0
-        self._last_x = runner.x
-        lean = -HOP_LEAN * max(-1.0, min(1.0, sideways / (c.LANE_WIDTH / HOP_TIME)))
-        return Frame(
-            dt, cues.pose_for(game), sounds, self.chase.advance(dt), self.chase.camera_offset(),
-            (runner.x, float(self.land.footing(runner.x, d)) + runner.height, -d),
-            self.chase.heading(), -math.atan(fall) * SLOPE_LEAN, lean, events)
+        self.chase.advance(dt)
+        return Frame(dt, cues.sounds_for(events), events)

@@ -10,6 +10,8 @@ class Event(enum.Enum):
     BLOCKED = 'blocked'
     JUMP = 'jump'
     LAND = 'land'
+    #: A foot of the runner's model landed.
+    STEP = 'step'
     SLIDE = 'slide'
     COIN = 'coin'
     JEWEL = 'jewel'

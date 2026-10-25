@@ -7,8 +7,10 @@ Each chunk of the hill within reach of the runner has
 * a trigger for each crevice, coin and jewel,
 * and, where a cave runs through it, a static triangle mesh of the tunnel's walls and ceiling.
 
-The rules judge a hit from bands and lanes; the bodies are what the engine's queries meet: the
-camera's sweep, a ray, a character's capsule and a body that rolls off a hit.
+The rules judge a hit from bands and lanes, so the barriers and the tunnel are bodies the runner's
+character walks through (``blocks_characters=False``): rays, the camera's sweep and the coins a hit
+throws meet them, and the runner passes through an obstacle it is recovering from as the rules
+let it. The ground is solid.
 
 The bodies of a chunk are made when it comes within :data:`AHEAD` metres and removed when it is
 more than :data:`BEHIND` metres behind.
@@ -35,8 +37,6 @@ MARGIN = 16.0
 #: How far ahead of the runner, and how far behind, chunks have bodies, in metres.
 AHEAD = 150.0
 BEHIND = 40.0
-#: Metres of height a ground body is given beyond the highest and lowest of its lattice.
-HEADROOM = 0.05
 #: The radius of the ball a coin is, which is the half height the rules give a coin.
 COIN_RADIUS = c.COIN_HALF_HEIGHT
 
@@ -65,8 +65,13 @@ class ChunkGround:
         self.grid = np.asarray(land.footing(x, d))
         #: ``((x_min, z_min), (x_max, z_max))`` in the world's coordinates.
         self.extent = ((self.x0, -last), (self.x0 + STEP * (columns - 1), -first))
-        #: The lowest and highest height the ground answers, with a little to spare.
-        self.height_range = (float(self.grid.min()) - HEADROOM, float(self.grid.max()) + HEADROOM)
+
+    def proxy(self) -> Proxy:
+        """The ground as the engine's height field: the lattice itself, which the world reads
+        heights and slopes from in one lookup and which a character's step is the cheaper for
+        than a function it has to call for each of them."""
+        (x0, z0), _high = self.extent
+        return Proxy.heightfield(self.grid[::-1].copy(), origin=(x0, 0.0, z0), spacing=STEP)
 
     def sample(self, x: Any, z: Any) -> np.ndarray:
         """The footing at ``(x, z)``, interpolated between the lattice points around it."""
@@ -86,6 +91,7 @@ class _Resident:
     """The bodies of one chunk."""
 
     ground: Body
+    surface: ChunkGround
     barriers: dict[c.Obstacle, Body] = field(default_factory=dict)
     treasure: dict[tuple[int, int], tuple[c.Coin, Body]] = field(default_factory=dict)
     walls: Body | None = None
@@ -115,6 +121,11 @@ class HillBodies:
         return sorted(self._chunks)
 
     @property
+    def grounds(self) -> list[Body]:
+        """The ground bodies, in order down the hill."""
+        return [self._chunks[key].ground for key in self.chunks]
+
+    @property
     def walled(self) -> set[int]:
         """The chunks whose tunnel walls have a body."""
         return {key for key, there in self._chunks.items() if there.walls is not None}
@@ -135,6 +146,14 @@ class HillBodies:
                 return there.barriers[thing]
         return None
 
+    def footing(self, x: float, d: float) -> float:
+        """The height of the ground at ``x`` across the hill and ``d`` metres down it, as the
+        ground body has it: what the character stands on."""
+        there = self._chunks.get(c.chunk_index(d))
+        if there is None:
+            return float(self.land.footing(x, d))
+        return float(there.surface.sample(x, -d))
+
     # -- keeping up with the runner --
     def update(self, distance: float) -> None:
         """Have bodies for the chunks from :data:`BEHIND` metres behind ``distance`` to
@@ -152,7 +171,8 @@ class HillBodies:
             there = self._chunks[key]
             if there.walls is None and key in self._walls:
                 points, triangles = self._walls[key]
-                there.walls = self.physics.add_static(None, proxy=Proxy.trimesh(points, triangles))
+                there.walls = self.physics.add_static(None, proxy=Proxy.trimesh(points, triangles),
+                                                      blocks_characters=False)
 
     def took(self, coin: c.Coin) -> None:
         """The runner took ``coin``: its trigger goes, and does not come back."""
@@ -172,8 +192,7 @@ class HillBodies:
         physics, land = self.physics, self.land
         chunk = land.course.chunk(key)
         ground = ChunkGround(land, key)
-        there = _Resident(physics.add_ground(ground, extent=ground.extent,
-                                             height_range=ground.height_range, feature=STEP))
+        there = _Resident(physics.add_static(None, proxy=ground.proxy()), ground)
         for thing in chunk.obstacles:
             there.barriers[thing] = self._barrier(thing)
         for coin in chunk.coins:
@@ -203,7 +222,7 @@ class HillBodies:
         where = {'translation': (x, ground + (bottom + top) / 2.0, -d), 'rotation': (0.0, 1.0, 0.0, turn)}
         if thing.kind is c.Kind.CREVICE:
             return self.physics.add_trigger(None, proxy=proxy, **where)
-        return self.physics.add_static(None, proxy=proxy, **where)
+        return self.physics.add_static(None, proxy=proxy, blocks_characters=False, **where)
 
     def _coin(self, coin: c.Coin) -> Body:
         """A ball where the coin hangs, over its path."""

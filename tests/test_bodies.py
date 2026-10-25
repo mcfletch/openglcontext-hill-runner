@@ -216,10 +216,25 @@ def test_a_chunk_with_no_cave_has_no_walls():
     assert data.walls is None
 
 
-def test_the_ground_height_range_holds_the_footing_of_the_chunk(land):
+def test_the_lattice_is_laid_to_the_half_metre_and_reaches_beyond_every_path_of_its_chunk(land):
     ground = bodies.ChunkGround(land, 7)
     (x0, z0), (x1, z1) = ground.extent
-    xs, zs = np.meshgrid(np.linspace(x0, x1, 21), np.linspace(z0, z1, 21))
-    heights = ground.sample(xs, zs)
-    assert ground.height_range[0] <= heights.min() and heights.max() <= ground.height_range[1]
-    assert not math.isnan(float(heights.sum()))
+    for lane in c.ALL_LANES:
+        for d in np.linspace(7 * c.CHUNK_LENGTH, 8 * c.CHUNK_LENGTH, 9):
+            if lane in land.course.lanes_at(float(d)):
+                x = land.course.lane_x(lane, float(d))
+                assert x0 + bodies.MARGIN - 1e-9 <= x <= x1 - bodies.MARGIN + 1e-9
+    assert (x0 / bodies.STEP) == pytest.approx(round(x0 / bodies.STEP))
+    assert (z0 / bodies.STEP) == pytest.approx(round(z0 / bodies.STEP))
+    assert ground.grid.shape == (round((z1 - z0) / bodies.STEP) + 1, round((x1 - x0) / bodies.STEP) + 1)
+    assert not math.isnan(float(ground.grid.sum()))
+
+
+def test_the_ground_body_is_the_engines_height_field_of_the_lattice(physics, land):
+    resident(physics, land, 250.0)
+    ground = bodies.ChunkGround(land, c.chunk_index(250.0))
+    x, d = ground.x0 + 3.0, 250.0
+    hit = physics.raycast((x, 50.0, -d), DOWN, 200.0)
+    assert hit.point[1] == pytest.approx(float(ground.sample(x, -d)), abs=1e-9)
+    assert physics.world is not None
+    assert hit.body.kind == 'static' and hit.body.proxy.shape.type == 'heightfield'

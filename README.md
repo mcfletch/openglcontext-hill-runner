@@ -123,7 +123,9 @@ trail carries its runner onto the nearest path of it.
 | Feature | From |
 | --- | --- |
 | The hill, one tile for each 72 m, made in worker processes as the runner nears it | `GeneratedTiles` with `maker`, `OpenGLContext.loaders.tiles3d.generated`, `.tileprocess` |
-| The runner, with `Sprint_Loop`, `Jog_Fwd_Loop`, `Jump_Start`, `Jump_Loop`, `Slide` and `Death01` | `OpenGLContext.character.CharacterModel` |
+| The runner: a capsule that stands on the ground, jumps under gravity of 42 m/s squared, slides, is knocked down and gets up, wearing the figure | `Physics.add_character` (`Character.step`, `animate`, `slide(steer=True)`, `extend_slide`, `knock_down`, `get_up`), `CharacterCapabilities.jumpFollowsSlope` |
+| Which clip shows what the runner does: `Jog_Fwd_Loop` and `Sprint_Loop` by speed, `Jump_Start`, `Jump_Loop`, `Slide`, `Roll` and `Death01`; the foot falls | `OpenGLContext.character.CharacterModel`, `locomotion.ClipMap` and `Locomotion`, `Character` `footstep` events |
+| The runner turned to where it goes, tipped to the slope and leaned into a hop | `OpenGLContext.character.facing.Facing` |
 | Sun with cascaded shadow maps fitted to `shadowDistance` and fading out at its end, PBR materials, fog | `DirectionalLight`, `ContextDefinition.shadowDistance`, the PBR pass, `Fog` |
 | Ground, trail, rock and bark photographs (CC0) | `OpenGLContext.loaders.cc0.physical_material`, with procedural `OpenGLContext.scenegraph.surfaces` as the fallback |
 | Rocks, logs, fence rails and dry-stone walls | `OpenGLContext.scenegraph.natural` (`stone`, `timber`, `rubble`) |
@@ -131,9 +133,9 @@ trail carries its runner onto the nearest path of it.
 | Procedural textures for bark, sawn ends and the ground | `OpenGLContext.scenegraph.surfaces` |
 | Trees: the forest demo's models, real branches near and cards far, swapped a stretch at a time | `VegetationField.replant`, from the forest demo's art |
 | Grass, ferns, nettles, flowers on the forest floor | `GroundCover`, from the forest demo's art: the grass and the other plants as two nodes (`groundcover`) |
-| Chase camera | `OpenGLContext.move.followcam.FollowCamera` |
+| Chase camera: the look point glides ahead of the runner, the camera stands back further at speed, and the arm is shortened to what a sphere swept along it meets | `OpenGLContext.move.followcam.FollowCamera` (`look_ahead`, `smooth_time`, `sweep`, `constrain`), `Physics.sweep_sphere` |
 | HUD, with the edge shading of damage; main, pause and end-of-run screens | `OpenGLContext.ui.hudwidgets` (`DamageIndicator`: `level`, `hurt_all`), `OpenGLContext.ui` panels |
-| The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `add_ground`, `add_static`, `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second |
+| The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `Proxy.heightfield` (the ground), `add_static` (`blocks_characters=False` for the barriers and the tunnel), `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second |
 | Music, footsteps, grunt, slide, coins | `context.audio` (`OpenGLContext.audio.manager.Audio`): `play` with `gain`, `rate`, `priority` and `loop`, and `muffle` for the pause screen |
 
 ## How it is put together
@@ -144,20 +146,21 @@ The rules have no GL and are tested without a window.
 | --- | --- |
 | `course` | Paths, the slope, the wandering trail, forks, caves and their ceilings, obstacles (a crevice among them), coins, jewels and hedges; a chunk is a function of the seed and its index |
 | `landscape` | The countries, and the land, ground layers, tree, cover and rock densities of each |
-| `runner` | The body: speed, hopping, jumping, sliding |
-| `game` | Collisions, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
+| `runner` | The runner: speed, the path and the glide of a hop, which the rules own, and its character in the physics world: jumping, sliding, knocked down |
+| `world` | The physics world a run happens in, the height of the ground in it, and a world of its own with level ground |
+| `game` | The rules, run in the physics world's fixed steps: collisions, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
 | `atmosphere` | How dark and how hazy the air is at a distance: bright in the open, dark in a cave |
 | `pilot` | The autopilot; the test that every generated course can be run |
 | `cues` | Which clip plays, which sounds fire, when a foot lands |
 | `chase` | The point the camera follows |
-| `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel |
+| `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel; the runner walks through the barriers and the tunnel, since the rules judge a hit, and the camera's sweep and the coins meet them |
 | `spill` | The coins a hit throws: dynamic bodies that fall on the ground, settle and are removed after 4 s; the rules never read them |
 | `session` | One run advanced a frame at a time: the above, together |
 | `tunnel`, `portal` | The tunnel of a cave (the arch swept along the trail, the rock cut into it, the floor) and the ground tessellated out to the rim of each opening |
 | `scenery`, `look`, `tiles` | The hill as meshes and materials, and the tile generator; where one country gives way to another the second ground is blended over the first |
 | `groundcover` | The grass, grown tall, and the other plants of the forest demo's art as two nodes, with where each grows |
 | `woods` | The forest demo's trees, planted a stretch of hill at a time, clear of the trails |
-| `treasure`, `hud`, `menu`, `credits`, `sound` | Coins and jewels in view, the HUD, the screens, the credits shown at start and in the menu, the engine's audio mixer |
+| `treasure`, `hud`, `menu`, `credits`, `sound` | Coins and jewels in view, the HUD, the screens, the credits shown at start and in the menu, the sounds played through `context.audio` |
 | `app`, `run` | The window and the command |
 
 ## Tests

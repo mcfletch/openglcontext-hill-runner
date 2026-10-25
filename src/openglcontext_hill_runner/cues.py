@@ -1,75 +1,33 @@
-"""What the runner looks and sounds like, as a function of what it is doing. No GL.
+"""What the runner sounds and looks like. No GL.
 
-The window asks :func:`pose_for` which clip to play each frame, hands
-:func:`sounds_for` the events of the frame, and asks :class:`Footsteps` when a
-foot lands. None of it touches GL, so tests run it without a window.
+The window hands :func:`sounds_for` the events of a frame and plays what comes back.
+:func:`clip_map` says which of the model's clips show the runner's gait and states; the engine's
+:class:`~OpenGLContext.character.locomotion.Locomotion` plays them from the character's speed and
+state.
 """
 from dataclasses import dataclass
-from typing import Any
 
-from openglcontext_hill_runner import game as g
+from OpenGLContext.character.locomotion import ClipMap, ClipSpec
+
 from openglcontext_hill_runner.events import Event
-from openglcontext_hill_runner.runner import SLIDE_RISE, SLIDE_TIME
+from openglcontext_hill_runner.game import STUMBLE_TIME
 
-#: Seconds one cycle of each looping clip lasts at speed 1.0: two footfalls.
-CYCLE = {'Jog_Fwd_Loop': 0.933, 'Sprint_Loop': 0.667}
-#: The runner jogs below this speed and sprints from it, in metres a second.
-SPRINT_FROM = 13.0
-#: How much faster than its own pace each clip plays, for each metre a second of speed.
-JOG_QUICKENING = 0.10
-SPRINT_QUICKENING = 0.05
-#: The clip lengths the jump and the slide are fitted to: the takeoff lasts 1.33
-#: seconds as authored, and the airborne half of a jump about 0.3.
-TAKEOFF_SPEED = 2.4
-
+#: The clips of the runner's model that the game shows, as the Universal Animation Library names
+#: them. ``ClipMap.ual()`` plays each in a role of its own: the jog and the sprint by speed, the two
+#: jump clips in the air, the slide, the roll of a knock-down and the death.
 CLIPS = ('Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Start', 'Jump_Loop', 'Slide', 'Death01', 'Roll')
-#: Seconds the roll to the feet lasts at speed 1.0.
+
+#: How much faster than authored the takeoff plays, so that its 1.33 seconds fit the half second of
+#: a jump; how long the roll to the feet lasts at the pace it was authored at, which the time a
+#: knocked-down runner is down fits it to; and how much faster the fall of a crash plays.
+TAKEOFF_RATE = 2.4
 ROLL_LENGTH = 1.47
+DEATH_RATE = 1.6
 
 MUSIC = 'music'
 STEP = 'footstep'
-
-
-@dataclass(frozen=True)
-class Pose:
-    """A clip to play: how it ends, how long to blend into it, how fast it goes."""
-
-    clip: str
-    loop: bool
-    fade: float
-    speed: float = 1.0
-    #: Where in the clip to stand, in seconds, set each frame; None to let the clip play.
-    at: float | None = None
-
-
-def _slide_time(runner: Any) -> float:
-    """Where the Slide clip stands: as it plays, until the runner has gone down; held there while
-    the slide goes on, so a long slide does not rise early; and rising only over the slide's end,
-    which is the body's own rise."""
-    if runner.slide_left > SLIDE_RISE:
-        return float(min(runner.slide_age, SLIDE_TIME - SLIDE_RISE))
-    return float(SLIDE_TIME - runner.slide_left)
-
-
-def pose_for(game: g.Game) -> Pose:
-    """The clip the runner is in this moment."""
-    runner = game.runner
-    if game.state is g.State.CRASHED:
-        return Pose('Death01', False, 0.08, 1.6)
-    if game.state is g.State.DOWN:
-        # Knocked over and rolling up, in the time the runner is down for.
-        return Pose('Roll', False, 0.05, ROLL_LENGTH / g.STUMBLE_TIME)
-    if runner.sliding:
-        return Pose('Slide', False, 0.08, at=_slide_time(runner))
-    if not runner.grounded:
-        if runner.rising:
-            return Pose('Jump_Start', False, 0.05, TAKEOFF_SPEED)
-        return Pose('Jump_Loop', True, 0.1)
-    if runner.speed < SPRINT_FROM:
-        return Pose('Jog_Fwd_Loop', True, 0.15,
-                    1.0 + JOG_QUICKENING * (runner.speed - 10.0))
-    return Pose('Sprint_Loop', True, 0.15,
-                1.0 + SPRINT_QUICKENING * (runner.speed - SPRINT_FROM))
+#: How hard a footfall sounds.
+FOOTSTEP_GAIN = 0.6
 
 
 @dataclass(frozen=True)
@@ -91,6 +49,7 @@ _SOUNDS = {
     Event.PAID: Sound('chime', 0.5, 0.8),
     Event.HOP: Sound(STEP, 0.5),
     Event.LAND: Sound(STEP, 0.9),
+    Event.STEP: Sound(STEP, FOOTSTEP_GAIN),
 }
 
 
@@ -99,21 +58,22 @@ def sounds_for(events: list[Event]) -> list[Sound]:
     return [_SOUNDS[event] for event in events if event in _SOUNDS]
 
 
-class Footsteps:
-    """Tells when a foot lands, at the pace of the stride the runner is animated at."""
+def clip_map(top_speed: float) -> ClipMap:
+    """The Universal Animation Library's clips for the roles the runner has: the jog and the sprint,
+    the takeoff and the fall of a jump, the slide, the roll of a knock-down and the death.
 
-    def __init__(self) -> None:
-        self._phase = 0.0
-
-    def advance(self, dt: float, game: g.Game) -> bool:
-        """Move ``dt`` seconds on; True if a foot landed in that time."""
-        runner = game.runner
-        if game.state is not g.State.RUNNING or not runner.grounded or runner.sliding:
-            self._phase = 0.0
-            return False
-        pose = pose_for(game)
-        self._phase += dt * 2.0 * pose.speed / CYCLE[pose.clip]
-        if self._phase >= 1.0:
-            self._phase -= 1.0
-            return True
-        return False
+    A looping clip plays at up to the rate that ``top_speed`` metres a second needs of the sprint.
+    """
+    library = ClipMap.ual()
+    sprint = library.spec('sprint')
+    down, death = library.spec('down'), library.spec('death')
+    jump_up = library.spec('jump_up')
+    assert sprint is not None and sprint.speed is not None
+    assert down is not None and death is not None and jump_up is not None
+    return ClipMap(
+        run=library.spec('run'), sprint=sprint,
+        jump_up=ClipSpec(jump_up.clip, rate=TAKEOFF_RATE),
+        jump_down=library.spec('jump_down'), fall=library.spec('fall'), slide=library.spec('slide'),
+        down=ClipSpec(down.clip, rate=ROLL_LENGTH / STUMBLE_TIME),
+        death=ClipSpec(death.clip, rate=DEATH_RATE),
+        rate_range=(library.rate_range[0], top_speed / sprint.speed))

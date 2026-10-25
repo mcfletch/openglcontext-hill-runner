@@ -12,6 +12,8 @@
   small and precise at any distance; textures are laid from the same origin.
 - Rules without GL: course, runner, game, pilot, cues, chase, session. A pilot runs generated courses to
   3500 m in every policy for the forks (always, never, by turns) and survives them all.
+- The runner is an engine character in the physics world (`runner`, `world`): the rules own the distance, the speed and the path, and the character, told each step where the rules have it, stands on the ground, jumps under gravity of 42 m/s squared (a jump of 1.5 m at any speed and on any slope, `jumpFollowsSlope`), slides, is knocked down and gets up. `Game` runs its rules in the world's fixed steps of 1/120 s, before and after each, and the frame is `World.advance`. The clip, the turn of the body, the lean and the foot falls are the engine's (`Locomotion`, `Facing`, `footstep`); the camera is `FollowCamera` with one rule for the caves (`chase`).
+- A hit is the rules' verdict, from bands and lanes. The shapes in the world agree with it: of 12 first hits of runs with no one playing, the runner's capsule was within 0.11 m of the obstacle's body at each; of 44 passes by the pilot, it was within that of the body in 2, both toes over a log that the rules forgive. A shape contact would turn those two into hits, so the rules decide and the shapes report (`tests/test_hits.py`).
 - Slide clip: `grass-clumps/slide.py` adds `Slide` to the UAL figure; `assets/runner.glb` is its output.
 - Scale: trails 0.5 m wide and 0.2 m apart; the camera sits above head height with the feet at the bottom
   of the frame.

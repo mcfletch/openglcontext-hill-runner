@@ -1,9 +1,8 @@
 """The window: draws a :class:`~openglcontext_hill_runner.session.Session`.
 
-The rules, the pilot, the cues and the camera's target are in the session and
-the modules under it. This class builds the scene, feeds the session the keys
-and the time that passed, and applies what a frame says to the model, the
-mixer, the HUD and the camera.
+The rules, the pilot, the physics world, the runner's body in it and the camera are in the
+session and the modules under it. This class builds the scene, feeds the session the keys and the
+time that passed, and applies what a frame says to the mixer, the HUD and the camera.
 """
 import contextlib
 import math
@@ -12,21 +11,17 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
-import numpy as np
 from OpenGLContext import renderoptions
 from OpenGLContext.audio.settings import settings_for
 from OpenGLContext.character import CharacterModel
 from OpenGLContext.context import Context, getCurrentContext
 from OpenGLContext.contextdefinition import ContextDefinition
 from OpenGLContext.events.systemtime import systemTime
-from OpenGLContext.move.followcam import FollowCamera
-from OpenGLContext.physics.settings import PhysicsDefinition
 from OpenGLContext.processexit import flush_and_exit
 from OpenGLContext.scenegraph.basenodes import (
     Background,
     DirectionalLight,
     Fog,
-    Transform,
     sceneGraph,
 )
 from OpenGLContext.scenegraph.generatedtiles import GeneratedTiles
@@ -35,10 +30,8 @@ from OpenGLContext.ui import dialogs, settings
 from OpenGLContext.video.commandline import RecordingRequest
 from OpenGLContext.video.recorder import RecordingMixin, RecordingUnavailable
 
-from openglcontext_hill_runner import atmosphere, canopy, content, credits, menu, woods
+from openglcontext_hill_runner import atmosphere, canopy, content, credits, cues, menu, woods
 from openglcontext_hill_runner import course as c
-from openglcontext_hill_runner.bodies import HillBodies
-from openglcontext_hill_runner.chase import CAMERA_BACK, CAMERA_UP, PULL_BACK_MAX
 from openglcontext_hill_runner.events import Event
 from openglcontext_hill_runner.groundcover import CLUMP_REACH, Cover
 from openglcontext_hill_runner.hud import RunHud
@@ -50,6 +43,7 @@ from openglcontext_hill_runner.sound import Sounds
 from openglcontext_hill_runner.spill import Spill
 from openglcontext_hill_runner.tiles import HillTiles
 from openglcontext_hill_runner.treasure import TreasureField
+from openglcontext_hill_runner.world import definition
 
 #: How far ahead of the camera the hill is made, in metres.
 REACH = 260.0
@@ -57,8 +51,6 @@ REACH = 260.0
 #: far edge of the hill, and the trees standing beyond it, are lost in the haze rather than seen.
 HAZE_RANGE = REACH
 FOV = math.radians(62.0)
-#: How much further the camera backs off at full speed, as a fraction of its distance.
-CAMERA_PULL_BACK = PULL_BACK_MAX
 #: The sun's direction: from behind the runner and a little to the left, so shadows fall ahead
 #: along the trails, and a coin's shadow lies on its own trail.
 SUN = canopy.SUN
@@ -97,13 +89,15 @@ class RunnerContext(RecordingMixin, Context):
     #: PBR program's optional parts (glass, mirrors, zones, volumes, texture layers), so the
     #: program is compiled without them, which halves the GPU time of the terrain on an Intel UHD 630.
     #: The physics world holds only the bodies the game adds (the hill, in ``HillBodies``), not the
-    #: shapes of the scene, steps in the frame at 120 steps a second under the runner's gravity, and
-    #: takes no frame longer than the game does.
+    #: shapes of the scene, steps in the session's frame at 120 steps a second under the runner's
+    #: gravity, and takes no frame longer than the game does.
     contextDefinition = ContextDefinition(
         navigation=None, title='Hill Runner', shadows=True, shadowCascades=3,
         shadowDistance=0.85 * NEAR_RADIUS, vsync=True, shaderFeatures='none',
-        physics=PhysicsDefinition(mode='inline', tickHz=120.0, maxCatchUp=0.05, colliders='explicit',
-                                  gravity=(0.0, -GRAVITY, 0.0)))
+        physics=definition(GRAVITY))
+    #: The session steps the physics world with the rest of the run, and not while the game is
+    #: paused.
+    stepsPhysics = False
 
     #: Set by ``run.main`` from the command line.
     seed = 1
@@ -140,11 +134,9 @@ class RunnerContext(RecordingMixin, Context):
         self.spill = Spill(self.physics, node=self.treasure.coin_node)
         self.woods: woods.Woods | None = None
         self.cover: Cover | None = None
-        self.bodies: HillBodies | None = None
-        self.camera = FollowCamera(self.platform, offset=(0.0, CAMERA_UP, CAMERA_BACK),
-                                   pull_back=CAMERA_PULL_BACK, pull_back_speed=MAX_SPEED)
+        self.session: Session | None = None
+        self.clips = cues.clip_map(MAX_SPEED)
         self.platform.setFrustum(fieldOfView=FOV, near=0.3, far=REACH + 150.0)
-        self._build_runner_node()
         self.terrain: GeneratedTiles | None = None
         self.sg = sceneGraph(children=[])
         self._start(self.seed)
@@ -172,14 +164,6 @@ class RunnerContext(RecordingMixin, Context):
         else:
             self.cover.relocate(land)
 
-    def _build_runner_node(self) -> None:
-        """The runner: placed, tipped to the slope, leaned into hops, turned to face down the hill."""
-        facing = Transform(rotation=(0.0, 1.0, 0.0, math.pi), children=[self.model.group])
-        self._lean = Transform(children=[facing])
-        self._pitch = Transform(children=[self._lean])
-        self._yaw = Transform(children=[self._pitch])
-        self.runner_node = Transform(children=[self._yaw])
-
     def _start(self, seed: int) -> None:
         """Begin a run of the course ``seed`` makes."""
         with self._gl_current():
@@ -191,21 +175,21 @@ class RunnerContext(RecordingMixin, Context):
             self._plant_the_forest(self.land)
         tiles = HillTiles(self.land, self.look, trees=self.woods is None)
         self.spill.clear()
-        if self.bodies is not None:
-            self.bodies.close()
-        self.bodies = HillBodies(self.physics, self.land, walls=tiles.walls)
-        self.session = Session(self.land, demo=self.demo, bodies=self.bodies)
+        if self.session is not None:
+            self.session.close()
+        self.session = Session(self.land, demo=self.demo, physics=self.physics, model=self.model,
+                               clips=self.clips, walls=tiles.walls, platform=self.platform)
         self.terrain = GeneratedTiles(tiles, reach=REACH, fovy=FOV, maker=tiles.maker)
         self._fog = Fog(color=HAZE, visibilityRange=HAZE_RANGE)
         self._sun = DirectionalLight(direction=SUN, color=(1.0, 0.96, 0.88),
                                      intensity=SUN_INTENSITY, shadows=True,
                                      shadowIntensity=SHADOW_INTENSITY)
         self._air: atmosphere.Air | None = None
-        self._clip = ''
         self._game_over_shown = False
         self.hud.reset()
         self._last = systemTime()
-        self._look_through(self.session.step(0.0))
+        self.session.step(0.0)
+        self.session.chase.apply()
         self._breathe()
         self.terrain.prime(self._eye(), self._viewport_height())
         self._fill_the_cover()
@@ -213,7 +197,7 @@ class RunnerContext(RecordingMixin, Context):
             Background(skyColor=SKY, skyAngle=[1.0, 1.5], groundColor=[HAZE]),
             self._fog,
             self._sun,
-            self.terrain, self.treasure, self.spill, self.runner_node,
+            self.terrain, self.treasure, self.spill, self.session.game.runner.character.node,
             *([self.woods, *self.cover.nodes] if self.woods and self.cover else []),
         ]
         self.mark('run-started', seed=seed, demo=bool(self.demo))
@@ -335,21 +319,13 @@ class RunnerContext(RecordingMixin, Context):
     def _apply(self, frame: Frame, now: float) -> None:
         game = self.session.game
         self.mixer.play(frame.sounds)
-        pose = frame.pose
-        track = self.model.play(pose.clip, loop=pose.loop, fade=pose.fade, speed=pose.speed,
-                                restart=pose.clip != self._clip)
-        if pose.at is not None:
-            track.time = pose.at
-        self._clip = pose.clip
-        self.model.update(frame.dt)
-        self._place_runner(frame)
         if Event.HIT in frame.events or Event.CRASH in frame.events:
-            x, y, z = frame.position
-            self.spill.scatter((x, y + THROWN_FROM, z), now)
+            x, y, z = game.runner.character.position
+            self.spill.scatter((float(x), float(y) + THROWN_FROM, float(z)), now)
         self.spill.update(now)
         self.treasure.update(game, now)
         self.hud.update(game, frame.events, now)
-        self._look_through(frame)
+        self.session.chase.apply()
         self._breathe()
         self._stream()
 
@@ -378,18 +354,6 @@ class RunnerContext(RecordingMixin, Context):
                 self.woods.update(eye)
             if self.cover is not None:
                 self.cover.update(eye)
-
-    def _place_runner(self, frame: Frame) -> None:
-        self.runner_node.translation = frame.position
-        self._yaw.rotation = (0.0, 1.0, 0.0, -frame.heading)
-        self._pitch.rotation = (1.0, 0.0, 0.0, frame.pitch)
-        self._lean.rotation = (0.0, 0.0, 1.0, frame.lean)
-
-    def _look_through(self, frame: Frame) -> None:
-        self.camera.offset = np.array(frame.camera_offset)
-        self.camera.target(frame.target)
-        self.camera.advance(frame.dt, self.session.game.runner.speed)
-        self.camera.apply()
 
     def OnQuit(self, event: Any = None) -> None:
         """Stop the music and the workers, then close the window."""
