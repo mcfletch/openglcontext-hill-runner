@@ -415,6 +415,11 @@ class Landscape:
         a runner crosses a crevice in the air and does not follow the floor down."""
         return self.height(x, distance, crevices=False)
 
+    def sample(self, x: Any, z: Any) -> np.ndarray:
+        """The footing at world position ``(x, z)``: the engine's ``Ground`` interface, where ``z``
+        is the negative of the distance down the hill."""
+        return self.footing(x, -np.asarray(z, dtype=np.float64))
+
     def _crevices(self, x: np.ndarray, d: np.ndarray) -> np.ndarray:
         """How far the floor is cut away at each point by the crevices of a cave."""
         out = np.zeros_like(x)

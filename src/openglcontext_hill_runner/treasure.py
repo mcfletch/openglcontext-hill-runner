@@ -121,6 +121,10 @@ class TreasureField(Group):
         shape: Shape = sf.shape(geometry, material).children[0]
         return shape
 
+    def coin_node(self) -> Transform:
+        """A node showing a coin, sharing the coin shape every coin is drawn with."""
+        return Transform(children=[self._coin])
+
     def shape_for(self, coin: c.Coin) -> Shape:
         """The shape every coin of this kind shares."""
         return self._jewel if coin.value > 1 else self._coin

@@ -133,6 +133,7 @@ trail carries its runner onto the nearest path of it.
 | Grass, ferns, nettles, flowers on the forest floor | `GroundCover`, from the forest demo's art: the grass and the other plants as two nodes (`groundcover`) |
 | Chase camera | `OpenGLContext.move.followcam.FollowCamera` |
 | HUD, with the edge shading of damage; main, pause and end-of-run screens | `OpenGLContext.ui.hudwidgets` (`DamageIndicator`: `level`, `hurt_all`), `OpenGLContext.ui` panels |
+| The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `add_ground`, `add_static`, `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second |
 | Music, footsteps, grunt, slide, coins | `context.audio` (`OpenGLContext.audio.manager.Audio`): `play` with `gain`, `rate`, `priority` and `loop`, and `muffle` for the pause screen |
 
 ## How it is put together
@@ -149,6 +150,8 @@ The rules have no GL and are tested without a window.
 | `pilot` | The autopilot; the test that every generated course can be run |
 | `cues` | Which clip plays, which sounds fire, when a foot lands |
 | `chase` | The point the camera follows |
+| `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel |
+| `spill` | The coins a hit throws: dynamic bodies that fall on the ground, settle and are removed after 4 s; the rules never read them |
 | `session` | One run advanced a frame at a time: the above, together |
 | `tunnel`, `portal` | The tunnel of a cave (the arch swept along the trail, the rock cut into it, the floor) and the ground tessellated out to the rim of each opening |
 | `scenery`, `look`, `tiles` | The hill as meshes and materials, and the tile generator; where one country gives way to another the second ground is blended over the first |

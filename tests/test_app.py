@@ -579,3 +579,94 @@ def test_in_a_cave_the_fog_closes_in_and_the_sun_and_the_sky_go_dim(tmp_path):
     line = next(line for line in result.stdout.splitlines() if line.startswith('AIR'))
     _, fog, sun, ibl, damage = line.split()
     assert int(fog) == 150 and float(sun) < 0.6 and float(ibl) < 0.1 and int(damage) == 0
+
+
+IN_THE_WORLD = '''
+from openglcontext_hill_runner.app import RunnerContext
+
+
+class Watching(RunnerContext):
+    seed = 1
+    demo = True
+    sound = False
+    photos = False
+    forest = False
+    frames = 0
+
+    def OnIdle(self, *arguments):
+        type(self).frames += 1
+        if self.frames == 80:
+            runner = self.session.game.runner
+            hit = self.physics.raycast((runner.x, runner.height + 100.0, -runner.distance),
+                                       (0.0, -1.0, 0.0), 300.0)
+            floor = float(self.land.footing(runner.x, runner.distance))
+            print('CHUNKS', self.bodies.chunks, 'GROUND', abs(hit.point[1] - floor) < 0.1,
+                  'STEPPED', self.physics.world.step_count > 0, flush=True)
+        return super().OnIdle(*arguments)
+
+
+Watching.ContextMainLoop(size=(640, 360))
+'''
+
+
+@pytest.mark.needs_gl
+@pytest.mark.skipif(not _has_gl(), reason="no GL display available")
+def test_the_window_keeps_the_land_under_the_runner_in_the_physics_world(tmp_path):
+    env = dict(os.environ)
+    env.update(OPENGLCONTEXT_PROFILE="core", OPENGLCONTEXT_HIDDEN="1",
+               OPENGLCONTEXT_AUTO_EXIT_FRAMES="100")
+    script = tmp_path / "world.py"
+    script.write_text(IN_THE_WORLD)
+    result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                            timeout=240)
+    assert 'Traceback' not in result.stderr, result.stderr[-2000:]
+    line = next(line for line in result.stdout.splitlines() if line.startswith('CHUNKS'))
+    assert 'GROUND True' in line and 'STEPPED True' in line, line
+    assert line.startswith('CHUNKS [0, 1, 2'), line
+
+
+SPILLING = '''
+from openglcontext_hill_runner import course as c
+from openglcontext_hill_runner import spill
+from openglcontext_hill_runner.app import RunnerContext
+
+
+class Spilling(RunnerContext):
+    seed = 1
+    demo = False
+    sound = False
+    photos = False
+    forest = False
+    frames = 0
+
+    def _start(self, seed):
+        super()._start(seed)
+        self.land.course.chunk(0)
+        self.land.course._chunks[0] = c.Chunk(0, 0.0, (c.Obstacle(c.Kind.WALL, 1, 12.0),), (), ())
+        self.session.game.coins = 250
+
+    def OnIdle(self, *arguments):
+        type(self).frames += 1
+        if self.frames == 85:
+            print('HITS', self.session.game.hits, 'SPILT', len(self.spill.bodies), spill.COINS,
+                  flush=True)
+        return super().OnIdle(*arguments)
+
+
+Spilling.ContextMainLoop(size=(640, 360))
+'''
+
+
+@pytest.mark.needs_gl
+@pytest.mark.skipif(not _has_gl(), reason="no GL display available")
+def test_a_hit_throws_coins_into_the_physics_world(tmp_path):
+    env = dict(os.environ)
+    env.update(OPENGLCONTEXT_PROFILE="core", OPENGLCONTEXT_HIDDEN="1",
+               OPENGLCONTEXT_AUTO_EXIT_FRAMES="100")
+    script = tmp_path / "spilling.py"
+    script.write_text(SPILLING)
+    result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                            timeout=240)
+    assert 'Traceback' not in result.stderr, result.stderr[-2000:]
+    line = next(line for line in result.stdout.splitlines() if line.startswith('HITS'))
+    assert line == 'HITS 1 SPILT 12 12', line

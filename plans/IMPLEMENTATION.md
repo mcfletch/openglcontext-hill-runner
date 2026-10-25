@@ -37,6 +37,7 @@
   at each flame; `atmosphere` darkens the sun, the environment light and the fog; the chase camera ducks.
   The engine binds the nearest lights when a scene has more than the shader's slots.
 - Music: Medieval: Market Day (CC0), a faster folk loop than Virtual Rush.
+- Engine services: sounds play through `context.audio`; the hill is in `context.physics` (`bodies`): the footing of each chunk as a height field on a half-metre lattice (`ChunkGround`, 17 microseconds a query), a box for each barrier, a trigger for each crevice, coin and jewel, and the walls of a cave from the tile data (`TileData.walls`). A chunk has its bodies from 150 m ahead of the runner to 40 m behind it. A hit throws 12 coins (`spill`) as dynamic bodies, at most 48 at a time, each removed after 4 s. A log stays in the mesh of its tile and does not tumble.
 
 ## Open
 

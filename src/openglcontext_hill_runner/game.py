@@ -67,6 +67,7 @@ class Game:
         self._last_hit = 0.0
         self._down_for = 0.0
         self._taken: set[tuple[int, int]] = set()
+        self._picked: list[c.Coin] = []
 
     @property
     def recovering(self) -> bool:
@@ -86,6 +87,11 @@ class Game:
     def taken(self, coin: c.Coin) -> bool:
         """Whether the runner has taken ``coin``."""
         return coin.ident in self._taken
+
+    def drain_picked(self) -> list[c.Coin]:
+        """The coins taken since this was last called."""
+        picked, self._picked = self._picked, []
+        return picked
 
     def advance(self, dt: float) -> list[Event]:
         """Run for ``dt`` seconds; returns what happened, in order."""
@@ -188,6 +194,7 @@ class Game:
                 continue
             if low < coin.height + c.COIN_HALF_HEIGHT and high > coin.height - c.COIN_HALF_HEIGHT:
                 self._taken.add(coin.ident)
+                self._picked.append(coin)
                 self.coins += coin.value
                 self.points += coin.value
                 heard.append(Event.JEWEL if coin.value > 1 else Event.COIN)

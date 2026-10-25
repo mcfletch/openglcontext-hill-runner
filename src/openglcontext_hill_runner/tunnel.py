@@ -111,6 +111,18 @@ class Tunnel:
                 parts.append(natural.projected(points + shift, normals, chosen, ROCK_REPEAT))
         return merge(parts) if parts else None
 
+    def wall_mesh(self, index: int) -> "tuple[np.ndarray, np.ndarray] | None":
+        """The walls and ceiling whose triangles lie in chunk ``index``, as points in the world's
+        coordinates and ``(t, 3)`` indices into them; None where the chunk has none. The floor is
+        left out: a runner stands on the land, and crosses a crevice in the air."""
+        lo, hi = index * c.CHUNK_LENGTH, (index + 1) * c.CHUNK_LENGTH
+        d = -self.wall_points[self.wall_triangles][:, :, 2].mean(axis=1)
+        chosen = self.wall_triangles[(d >= lo) & (d < hi)]
+        if not len(chosen):
+            return None
+        used, inverse = np.unique(chosen, return_inverse=True)
+        return self.wall_points[used], inverse.reshape(-1, 3)
+
 
 def half_width_at(above: float, height: float) -> float:
     """How far from the middle of the trail the wall stands, ``above`` metres over the floor, in a

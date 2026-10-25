@@ -605,6 +605,13 @@ def cave_parts(land: Landscape, cave: c.Cave, index: int, origin: float = 0.0
     return parts
 
 
+def cave_walls(land: Landscape, cave: c.Cave, index: int) -> "tuple[np.ndarray, np.ndarray] | None":
+    """The walls and ceiling of ``cave`` that lie in chunk ``index`` as points, in the world's
+    coordinates, and the triangles over them: what the physics world collides with. None where
+    the cave has none in the chunk."""
+    return tunnel.bore(land, cave, partial(_fixings, land, cave)).wall_mesh(index)
+
+
 def _fixings(land: Landscape, cave: c.Cave) -> np.ndarray:
     """Where the torches of ``cave`` are fixed to its walls, as the world has them: ``(K, 3)``."""
     return np.array([[x, y, -d] for x, y, d in (torch_place(land, t) for t in torches(cave))]

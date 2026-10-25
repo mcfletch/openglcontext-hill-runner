@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner import cues
+from openglcontext_hill_runner.bodies import HillBodies
 from openglcontext_hill_runner.chase import Chase
 from openglcontext_hill_runner.game import Game, State
 from openglcontext_hill_runner.landscape import Landscape
@@ -51,8 +52,11 @@ class Frame:
 class Session:
     """A run on a landscape, played by the keys or, with ``demo``, by the pilot."""
 
-    def __init__(self, land: Landscape, demo: bool = False) -> None:
+    def __init__(self, land: Landscape, demo: bool = False,
+                 bodies: HillBodies | None = None) -> None:
         self.land = land
+        #: The hill's bodies in the physics world, kept near the runner; None for a run with none.
+        self.bodies = bodies
         self.course = land.course
         self.game = Game(self.course)
         self.chase = Chase(self.game.runner, land)
@@ -60,6 +64,8 @@ class Session:
         self.pilot = Pilot(self.game) if demo else None
         self._crashed_for = 0.0
         self._last_x = self.game.runner.x
+        if bodies is not None:
+            bodies.update(self.game.runner.distance)
 
     @property
     def demo(self) -> bool:
@@ -85,6 +91,10 @@ class Session:
         if self.pilot is not None and game.state is State.RUNNING:
             self.pilot.drive()
         events = game.advance(dt)
+        if self.bodies is not None:
+            for coin in game.drain_picked():
+                self.bodies.took(coin)
+            self.bodies.update(game.runner.distance)
         # The runner's own commands (a jump asked for between frames) are heard
         # with the frame that carries them out.
         sounds = cues.sounds_for(events)

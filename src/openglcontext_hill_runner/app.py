@@ -20,6 +20,7 @@ from OpenGLContext.context import Context, getCurrentContext
 from OpenGLContext.contextdefinition import ContextDefinition
 from OpenGLContext.events.systemtime import systemTime
 from OpenGLContext.move.followcam import FollowCamera
+from OpenGLContext.physics.settings import PhysicsDefinition
 from OpenGLContext.processexit import flush_and_exit
 from OpenGLContext.scenegraph.basenodes import (
     Background,
@@ -36,14 +37,17 @@ from OpenGLContext.video.recorder import RecordingMixin, RecordingUnavailable
 
 from openglcontext_hill_runner import atmosphere, canopy, content, credits, menu, woods
 from openglcontext_hill_runner import course as c
+from openglcontext_hill_runner.bodies import HillBodies
 from openglcontext_hill_runner.chase import CAMERA_BACK, CAMERA_UP, PULL_BACK_MAX
+from openglcontext_hill_runner.events import Event
 from openglcontext_hill_runner.groundcover import CLUMP_REACH, Cover
 from openglcontext_hill_runner.hud import RunHud
 from openglcontext_hill_runner.landscape import Landscape
 from openglcontext_hill_runner.look import make_look
-from openglcontext_hill_runner.runner import MAX_SPEED
+from openglcontext_hill_runner.runner import GRAVITY, MAX_SPEED
 from openglcontext_hill_runner.session import Frame, Session
 from openglcontext_hill_runner.sound import Sounds
+from openglcontext_hill_runner.spill import Spill
 from openglcontext_hill_runner.tiles import HillTiles
 from openglcontext_hill_runner.treasure import TreasureField
 
@@ -61,6 +65,8 @@ SUN = canopy.SUN
 #: The game's keys, each with the method of the window that answers it.
 CONTROLS = {'<left>': '_hop_left', '<right>': '_hop_right', '<up>': '_jump',
             '<down>': '_slide', '<escape>': '_pause'}
+#: Metres above the feet that the coins a hit costs fly from.
+THROWN_FROM = 1.0
 SKY = [(0.26, 0.48, 0.84), (0.55, 0.74, 0.94), (0.84, 0.90, 0.93)]
 HAZE = (0.80, 0.87, 0.92)
 #: How bright the sun is in the open.
@@ -90,9 +96,14 @@ class RunnerContext(RecordingMixin, Context):
     #: The game draws textured PBR materials lit by the sun and the environment and none of the
     #: PBR program's optional parts (glass, mirrors, zones, volumes, texture layers), so the
     #: program is compiled without them, which halves the GPU time of the terrain on an Intel UHD 630.
-    contextDefinition = ContextDefinition(navigation=None, title='Hill Runner', shadows=True,
-                                          shadowCascades=3, shadowDistance=0.85 * NEAR_RADIUS,
-                                          vsync=True, shaderFeatures='none')
+    #: The physics world holds only the bodies the game adds (the hill, in ``HillBodies``), not the
+    #: shapes of the scene, steps in the frame at 120 steps a second under the runner's gravity, and
+    #: takes no frame longer than the game does.
+    contextDefinition = ContextDefinition(
+        navigation=None, title='Hill Runner', shadows=True, shadowCascades=3,
+        shadowDistance=0.85 * NEAR_RADIUS, vsync=True, shaderFeatures='none',
+        physics=PhysicsDefinition(mode='inline', tickHz=120.0, maxCatchUp=0.05, colliders='explicit',
+                                  gravity=(0.0, -GRAVITY, 0.0)))
 
     #: Set by ``run.main`` from the command line.
     seed = 1
@@ -126,8 +137,10 @@ class RunnerContext(RecordingMixin, Context):
         self.hud = RunHud()
         self.addHUDLayer(self.hud.layer)
         self.treasure = TreasureField(self.look)
+        self.spill = Spill(self.physics, node=self.treasure.coin_node)
         self.woods: woods.Woods | None = None
         self.cover: Cover | None = None
+        self.bodies: HillBodies | None = None
         self.camera = FollowCamera(self.platform, offset=(0.0, CAMERA_UP, CAMERA_BACK),
                                    pull_back=CAMERA_PULL_BACK, pull_back_speed=MAX_SPEED)
         self.platform.setFrustum(fieldOfView=FOV, near=0.3, far=REACH + 150.0)
@@ -176,8 +189,12 @@ class RunnerContext(RecordingMixin, Context):
             course = c.Course(seed)
             self.land = Landscape(course)
             self._plant_the_forest(self.land)
-        self.session = Session(self.land, demo=self.demo)
         tiles = HillTiles(self.land, self.look, trees=self.woods is None)
+        self.spill.clear()
+        if self.bodies is not None:
+            self.bodies.close()
+        self.bodies = HillBodies(self.physics, self.land, walls=tiles.walls)
+        self.session = Session(self.land, demo=self.demo, bodies=self.bodies)
         self.terrain = GeneratedTiles(tiles, reach=REACH, fovy=FOV, maker=tiles.maker)
         self._fog = Fog(color=HAZE, visibilityRange=HAZE_RANGE)
         self._sun = DirectionalLight(direction=SUN, color=(1.0, 0.96, 0.88),
@@ -196,7 +213,7 @@ class RunnerContext(RecordingMixin, Context):
             Background(skyColor=SKY, skyAngle=[1.0, 1.5], groundColor=[HAZE]),
             self._fog,
             self._sun,
-            self.terrain, self.treasure, self.runner_node,
+            self.terrain, self.treasure, self.spill, self.runner_node,
             *([self.woods, *self.cover.nodes] if self.woods and self.cover else []),
         ]
         self.mark('run-started', seed=seed, demo=bool(self.demo))
@@ -326,6 +343,10 @@ class RunnerContext(RecordingMixin, Context):
         self._clip = pose.clip
         self.model.update(frame.dt)
         self._place_runner(frame)
+        if Event.HIT in frame.events or Event.CRASH in frame.events:
+            x, y, z = frame.position
+            self.spill.scatter((x, y + THROWN_FROM, z), now)
+        self.spill.update(now)
         self.treasure.update(game, now)
         self.hud.update(game, frame.events, now)
         self._look_through(frame)

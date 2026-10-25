@@ -71,6 +71,9 @@ class TileData:
     pieces: "list[Piece]"
     lights: "list[tuple[float, float, float]]"
     size: int
+    #: The walls and ceiling of the tunnel in the tile, as points in the world's coordinates and
+    #: triangles over them, for the physics world; None where there is none.
+    walls: "tuple[np.ndarray, np.ndarray] | None" = None
 
 
 def _bytes(geometry: Geometry) -> int:
@@ -137,15 +140,28 @@ def make_tile(land: Landscape, key: int, trees: bool = True) -> TileData:
             by_part.setdefault(s.Part.FOLIAGE, []).append(foliage)
             by_part.setdefault(s.Part.BARK, []).append(trunks)
     lights: list[tuple[float, float, float]] = []
+    walls: list[tuple[np.ndarray, np.ndarray]] = []
     for cave in course.caves_between(chunk.start, chunk.start + c.CHUNK_LENGTH):
         for part, parts in s.cave_parts(land, cave, key, origin).items():
             by_part.setdefault(part, []).extend(parts)
         lights.extend(s.cave_lights(land, cave, key, origin))
+        found = s.cave_walls(land, cave, key)
+        if found is not None:
+            walls.append(found)
     for part, geometries in by_part.items():
         merged = merge(geometries)
         pieces.append(Piece(part, merged, casts=part is not s.Part.FLAME))
         size += _bytes(merged)
-    return TileData(pieces, lights, size)
+    return TileData(pieces, lights, size, _joined(walls))
+
+
+def _joined(meshes: "list[tuple[np.ndarray, np.ndarray]]") -> "tuple[np.ndarray, np.ndarray] | None":
+    """Triangle meshes as one, or None for none."""
+    if not meshes:
+        return None
+    firsts = np.cumsum([0] + [len(points) for points, _ in meshes[:-1]])
+    return (np.concatenate([points for points, _ in meshes]),
+            np.concatenate([triangles + start for (_, triangles), start in zip(meshes, firsts, strict=True)]))
 
 
 class TileMaker:
@@ -172,6 +188,9 @@ class HillTiles:
         self.look = look or make_look()
         #: Whether tiles plant their own simple trees; off where the woods are planted separately.
         self.trees = trees
+        #: The walls of the tunnel in each tile assembled, by chunk, for the physics world to
+        #: collide with. The physics world drops the ones it has passed.
+        self.walls: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     @property
     def maker(self) -> "tuple[str, tuple[int, bool, bool]]":
@@ -204,8 +223,10 @@ class HillTiles:
         """The meshes of chunk ``key``, and their size in bytes. Runs on a worker thread."""
         return self.assemble(key, make_tile(self.land, key, self.trees))
 
-    def assemble(self, _key: int, data: TileData) -> tuple[TileScene, int]:
+    def assemble(self, key: int, data: TileData) -> tuple[TileScene, int]:
         """The nodes of a tile from its data, wearing this generator's materials."""
+        if data.walls is not None:
+            self.walls[key] = data.walls
         look = self.look
         nodes: list[Any] = []
         for piece in data.pieces:

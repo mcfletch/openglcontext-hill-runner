@@ -224,3 +224,47 @@ def test_a_runner_over_a_crevice_stands_on_the_lip_and_does_not_follow_the_floor
     assert frame.position[1] == pytest.approx(
         float(session.land.footing(runner.x, runner.distance)) + runner.height)
     assert frame.position[1] > float(session.land.height(runner.x, runner.distance)) + runner.height + 2.0
+
+
+# -- the bodies of the hill follow the run ----------------------------------------------
+
+def hill_bodies(land):
+    from OpenGLContext.physics.service import Physics
+    from OpenGLContext.physics.settings import PhysicsDefinition
+
+    from openglcontext_hill_runner import bodies
+    physics = Physics(PhysicsDefinition(mode='inline', tickHz=120, colliders='explicit'))
+    return physics, bodies.HillBodies(physics, land)
+
+
+def test_the_bodies_of_the_hill_follow_the_runner_down_it():
+    land = ls.Landscape(c.Course(2))
+    physics, found = hill_bodies(land)
+    session = sess.Session(land, demo=True, bodies=found)
+    session.step(FRAME)
+    assert found.chunks[0] == 0
+    for _ in range(60 * 40):
+        session.step(FRAME)
+    distance = session.game.runner.distance
+    assert distance > 300
+    assert c.chunk_index(distance) in found.chunks
+    assert min(found.chunks) > 0
+    physics.close()
+
+
+def test_a_coin_the_runner_takes_leaves_the_world():
+    land = ls.Landscape(c.Course(2))
+    physics, found = hill_bodies(land)
+    session = sess.Session(land, demo=True, bodies=found)
+    taken = []
+    while not taken and session.game.runner.distance < 1500:
+        session.step(FRAME)
+        taken = [coin for coin in land.course.coins_between(0.0, session.game.runner.distance)
+                 if session.game.taken(coin)]
+    assert taken
+    assert found.body_of(taken[0]) is None
+    ahead = next(coin for coin in land.course.coins_between(session.game.runner.distance,
+                                                            session.game.runner.distance + 100.0)
+                 if not session.game.taken(coin))
+    assert found.body_of(ahead) is not None
+    physics.close()
