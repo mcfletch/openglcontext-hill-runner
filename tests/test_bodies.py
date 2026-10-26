@@ -7,10 +7,9 @@ from OpenGLContext.physics.proxy import Proxy
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.physics.settings import PhysicsDefinition
 
-from openglcontext_hill_runner import bodies
+from openglcontext_hill_runner import bodies, tiles
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner import landscape as ls
-from openglcontext_hill_runner import tiles
 
 DOWN = (0.0, -1.0, 0.0)
 UP = (0.0, 1.0, 0.0)
@@ -72,6 +71,20 @@ def test_the_ground_continues_across_the_joins_between_chunks(physics, land):
         hit = physics.raycast((x, 50.0, -float(d)), DOWN, 200.0)
         assert hit is not None, d
         assert hit.point[1] == pytest.approx(float(land.footing(x, float(d))), abs=0.03)
+
+
+def test_the_footing_of_many_places_is_the_footing_of_each(physics, land):
+    """Places in two chunks with bodies and one without, asked in one call."""
+    found = resident(physics, land, 300.0)
+    d = np.array([299.0, c.CHUNK_LENGTH * 4 + 1.0, c.CHUNK_LENGTH * 5 - 0.25, 1000.0])
+    x = np.array([land.course.lane_x(1, float(at)) for at in d]) + np.array([0.0, 0.3, -1.1, 0.2])
+    together = found.footing(x, d)
+    assert together.shape == (4,)
+    assert together.tolist() == pytest.approx([found.footing(float(a), float(b))
+                                               for a, b in zip(x, d, strict=True)], abs=1e-12)
+    within = found.footing(x[:1] + np.array([0.0, 1.0]), np.array([299.0, 299.5]))
+    assert within.tolist() == pytest.approx([found.footing(float(x[0]), 299.0),
+                                             found.footing(float(x[0]) + 1.0, 299.5)], abs=1e-12)
 
 
 def test_the_ground_follows_the_runner_down_the_hill_and_lets_go_of_what_it_has_passed(physics, land):

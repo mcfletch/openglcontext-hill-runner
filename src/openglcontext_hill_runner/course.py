@@ -388,6 +388,13 @@ class Course:
             return self.cave(k)
         return None
 
+    def open_between(self, start: float, end: float) -> bool:
+        """Whether no cave reaches into ``[start, end]``."""
+        first = max(0, int((start - CAVE_FIRST) // CAVE_SPACING) - 1)
+        last = min(CAVE_LIMIT - 1, int((end - CAVE_FIRST) // CAVE_SPACING) + 1)
+        starts, ends = self._cave_start, self._cave_end
+        return not any(ends[k] >= start and starts[k] <= end for k in range(first, last + 1))
+
     def caves_between(self, start: float, end: float) -> list[Cave]:
         """The caves that any of ``[start, end]`` is in."""
         first = max(0, int((start - CAVE_FIRST) // CAVE_SPACING) - 1)

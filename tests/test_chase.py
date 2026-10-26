@@ -8,11 +8,20 @@ from openglcontext_hill_runner import chase
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner import game as g
 from openglcontext_hill_runner import landscape as ls
+from openglcontext_hill_runner import runner as r
 from openglcontext_hill_runner import scenery as s
 from openglcontext_hill_runner import session as sess
 from openglcontext_hill_runner import tunnel as tn
 
 FRAME = 1 / 60
+
+
+class Running:
+    """A runner with no rules to stop it, and its world: what the camera follows."""
+
+    def __init__(self, course):
+        self.runner = r.Runner(course)
+        self.world = self.runner.world
 
 
 @pytest.fixture
@@ -22,7 +31,7 @@ def game():
 
 def hill(x, d):
     """The floor of a game with no hill of its own: the height the course gives its paths."""
-    return float(c.ground_height(d))
+    return np.broadcast_to(np.asarray(c.ground_height(d), dtype=float), np.broadcast(x, d).shape)
 
 
 def follow(game, seconds=0.0, run=True):
@@ -83,7 +92,7 @@ def test_a_jump_lifts_the_look_point_by_part_of_the_height(game):
 
 def test_the_view_stays_over_the_trail_as_it_wanders():
     world = c.Course(5)
-    body = g.Game(world)
+    body = Running(world)
     camera = follow(body, 0.0)
     offsets = []
     for _ in range(60 * 40):
@@ -98,7 +107,7 @@ def test_the_view_stays_over_the_trail_as_it_wanders():
 def test_the_view_follows_a_runner_along_a_path_that_draws_away():
     world = c.Course(3)
     fork = next(f for f in world.forks_between(0.0, 12000.0) if f.side == 1)
-    body = g.Game(world)
+    body = Running(world)
     body.runner.lane = 2
     body.runner.distance = fork.start + 1.0
     camera = follow(body, 0.0)
@@ -189,6 +198,16 @@ def test_in_the_open_the_camera_stands_where_it_always_has(game):
     eye, look = eye_and_look(camera)
     assert eye[1] - look[1] == pytest.approx(chase.CAMERA_UP * camera.camera.distance_scale)
     assert camera.sunk() == 0.0
+
+
+def test_in_the_open_the_camera_reads_no_ceiling(game, monkeypatch):
+    game.runner.distance = 200.0
+    camera = follow(game, 0.5)
+    asked = []
+    course = game.runner.course
+    monkeypatch.setattr(course, 'ceiling', lambda d: asked.append(d) or np.inf)
+    camera.advance(FRAME)
+    assert asked == []
 
 
 def test_the_camera_stays_below_a_low_ceiling_and_above_the_floor_beneath_it():
@@ -299,7 +318,6 @@ def test_the_camera_comes_in_to_a_wall_it_would_stand_in_and_never_inside_it():
 
     land = ls.Landscape(c.Course(1))
     session = sess.Session(land)
-    runner = session.game.runner
     session.place(200.0)
     free = np.asarray(session.chase.camera.eye) - np.asarray(session.chase.camera.look)
     # A wall across the arm, half way out from the look point.

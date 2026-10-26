@@ -61,6 +61,10 @@ FLOOR_AHEAD = 2.0
 #: The sphere the arm is swept with, and the shortest the arm is, in metres.
 AVOID_RADIUS = 0.25
 MIN_ARM = 2.0
+#: The places the floor under the camera is read at, across and down the hill from it: where it
+#: stands and as far to the side as it steps, a metre behind, there and FLOOR_AHEAD on.
+_FLOOR_ACROSS = np.repeat([0.0, SIDE_STEP * (1.0 + PULL_BACK_MAX)], 3)
+_FLOOR_ALONG = np.tile([-1.0, 0.0, FLOOR_AHEAD], 2)
 
 
 class Chase:
@@ -68,15 +72,15 @@ class Chase:
 
     ``sweep`` is how far a sphere goes before it meets something, as a physics service's
     ``sweep_sphere`` answers (see :class:`~OpenGLContext.move.followcam.FollowCamera`), and
-    ``platform`` the view platform :meth:`apply` moves.
+    ``platform`` the view platform :meth:`apply` moves. ``ground(x, d)`` is the height of the floor
+    at arrays ``x`` across the hill and ``d`` down it, which the camera is kept above; the game's
+    world's :meth:`~openglcontext_hill_runner.world.World.heights` by default.
     """
 
     def __init__(self, game: Game, platform: Any = None, sweep: Sweep | None = None,
-                 ground: Callable[[float, float], float] | None = None) -> None:
+                 ground: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None) -> None:
         self.game = game
-        #: The height of the floor at ``x`` across the hill and ``d`` metres down it, which the
-        #: camera is kept above; the game's world has it.
-        self.ground = ground if ground is not None else game.world.ground
+        self.ground = ground if ground is not None else game.world.heights
         self.camera = FollowCamera(
             platform, offset=(0.0, CAMERA_UP, CAMERA_BACK), pull_back=PULL_BACK_MAX,
             pull_back_speed=MAX_SPEED, look_ahead=SMOOTH_TIME, smooth_time=SMOOTH_TIME,
@@ -128,8 +132,8 @@ class Chase:
         open_air = float(arm[1])
         camera = float(look[2]) + float(horizontal[2])
         speed = self.game.runner.speed
-        wanted = self._room(float(look[1]), -camera, open_air, max(AHEAD_OF_CAMERA, speed * LEAD_TIME))
-        limit = self._room(float(look[1]), -camera, open_air, AHEAD_OF_CAMERA)
+        wanted, limit = self._room(float(look[1]), -camera, open_air,
+                                   max(AHEAD_OF_CAMERA, speed * LEAD_TIME))
         floor = self._floor_under(float(look[0] + horizontal[0]), camera) + FLOOR_CLEARANCE - float(look[1])
         self._glide(open_air - max(wanted, floor), open_air - limit, open_air - floor)
         sunk = self.sunk()
@@ -137,26 +141,34 @@ class Chase:
         looking = look - np.array([LOOK_ASIDE, 0.0, 0.0]) * sunk
         return looking + horizontal + side + np.array([0.0, open_air - self._sink, 0.0]), looking
 
-    def _room(self, looking_at: float, camera_at: float, open_air: float, reach: float) -> float:
-        """How far above ``looking_at`` the camera may stand: as high as it likes in the open, and
-        under a ceiling clear of the lowest of it from the camera, at ``camera_at`` metres down the
-        hill, to ``reach`` metres past it."""
-        spots = camera_at + np.linspace(0.0, reach, max(9, int(reach / 0.5) + 1))
-        roof = np.asarray(self.game.runner.course.ceiling(spots))
-        if not np.isfinite(roof).any():
-            return open_air
-        lowest = float((np.asarray(c.ground_height(spots)) + roof).min())
-        return max(0.0, min(open_air, lowest - CEILING_CLEARANCE - looking_at))
+    def _room(self, looking_at: float, camera_at: float, open_air: float,
+              reach: float) -> tuple[float, float]:
+        """How far above ``looking_at`` the camera may stand, for the ceiling from the camera, at
+        ``camera_at`` metres down the hill, to ``reach`` metres past it and to
+        :data:`AHEAD_OF_CAMERA` metres past it: as high as it likes in the open, and under a
+        ceiling clear of the lowest of it. Both reaches are sampled in one call, and none where no
+        cave comes within ``reach``."""
+        course = self.game.runner.course
+        if course.open_between(camera_at, camera_at + max(reach, AHEAD_OF_CAMERA)):
+            return open_air, open_air
+        near = camera_at + np.linspace(0.0, AHEAD_OF_CAMERA, 9)
+        far = camera_at + np.linspace(0.0, reach, max(9, int(reach / 0.5) + 1))
+        spots = np.concatenate((far, near))
+        lowest = np.asarray(c.ground_height(spots)) + np.asarray(course.ceiling(spots))
+
+        def room(under: np.ndarray) -> float:
+            least = float(under.min())
+            if not math.isfinite(least):
+                return open_air
+            return max(0.0, min(open_air, least - CEILING_CLEARANCE - looking_at))
+
+        return room(lowest[:len(far)]), room(lowest[len(far):])
 
     def _floor_under(self, x: float, z: float) -> float:
         """The highest ground the camera may be over in the next few metres: at ``x`` across the
         hill and ``z`` along it, from a metre behind to FLOOR_AHEAD metres on, and as far to the
         side as it steps."""
-        ground = self.ground
-        d = -z
-        reach = SIDE_STEP * (1.0 + PULL_BACK_MAX)
-        return max(ground(x + across, d + along)
-                   for across in (0.0, reach) for along in (-1.0, 0.0, FLOOR_AHEAD))
+        return float(np.max(self.ground(x + _FLOOR_ACROSS, -z + _FLOOR_ALONG)))
 
     def _glide(self, wanted: float, least: float, most: float) -> None:
         """Move the sink toward ``wanted`` metres, no less than ``least`` and no more than ``most``:

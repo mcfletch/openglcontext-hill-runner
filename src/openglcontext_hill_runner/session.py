@@ -1,9 +1,12 @@
 """One run, advanced a frame at a time: the rules, the pilot, the sounds, the physics world and
 the camera. No GL.
 
-The window's frame is this plus drawing: it gives :meth:`Session.step` the time that passed and
-plays the sounds that come back. The runner's body is a character in the physics world, which
-moves its model; the camera is :attr:`Session.chase`.
+A frame of a run has three parts: :meth:`Session.before_frame` gives the pilot's commands, the
+physics service's frame steps the world and the runner with the rules in each step, and
+:meth:`Session.after_frame` takes what happened, keeps the hill's bodies near the runner and moves
+the camera. The window's context runs the service's frame between its ``OnIdle`` and its frame
+hook; :meth:`Session.step` runs all three where there is no window. The runner's body is a
+character in the physics world, which moves its model; the camera is :attr:`Session.chase`.
 """
 from dataclasses import dataclass, field
 from typing import Any
@@ -107,14 +110,26 @@ class Session:
         return self._crashed_for >= GAME_OVER_DELAY
 
     def step(self, dt: float) -> Frame:
-        """Run for ``dt`` seconds, at most :data:`MAX_FRAME`."""
+        """Run a frame of ``dt`` seconds, at most :data:`MAX_FRAME`, with no window: the pilot's
+        commands, the physics service's frame and what follows it."""
         dt = min(dt, MAX_FRAME)
-        game = self.game
-        if self.pilot is not None and game.state is State.RUNNING:
+        self.before_frame()
+        self.physics.frame(dt)
+        return self.after_frame(dt)
+
+    def before_frame(self) -> None:
+        """Give the commands of this frame where the pilot plays: before the physics frame, as the
+        player's keys are."""
+        if self.pilot is not None and self.game.state is State.RUNNING:
             self.pilot.drive()
+
+    def after_frame(self, dt: float) -> Frame:
+        """After the physics frame of ``dt`` seconds: what happened, the hill's bodies kept near the
+        runner, and the camera moved on."""
+        game = self.game
         # The runner's own commands (a jump asked for between frames) are heard
         # with the frame that carries them out.
-        events = game.advance(dt)
+        events = game.heard()
         for coin in game.drain_picked():
             self.bodies.took(coin)
         self.bodies.update(game.runner.distance)

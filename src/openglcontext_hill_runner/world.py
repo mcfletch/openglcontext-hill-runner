@@ -1,7 +1,7 @@
 """The physics world a run happens in, and the height of the ground in it. No GL.
 
 A :class:`World` is the engine's physics service seen by the game: the runner's character is made
-in it, the game steps it, and ``ground(x, d)`` says how high the ground is at ``x`` across the hill
+in it, the service's frame steps the world and the character together, and ``ground(x, d)`` says how high the ground is at ``x`` across the hill
 and ``d`` metres down it, which is what the runner's height above the ground is measured from.
 
 The window's world is the context's own ``physics``, with the hill's bodies in it
@@ -18,7 +18,8 @@ from OpenGLContext.physics.character import Character
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.physics.settings import PhysicsDefinition
 
-#: The fixed steps a second, and the longest frame the world steps, in seconds.
+#: The fixed steps a second, and the longest frame the world steps, in seconds: the time of a
+#: longer frame past this is not stepped.
 TICK_HZ = 120.0
 LONGEST_FRAME = 0.05
 
@@ -41,14 +42,15 @@ class _Level:
 class World:
     """A physics service, the ground in it and the model the runner wears.
 
-    ``ground(x, d)`` answers the height of the ground; the level world's is 0. ``model`` is a
+    ``ground(x, d)`` answers the height of the ground; the level world's is 0. ``ground`` given
+    here takes numbers or arrays, as :meth:`heights` asks it for many places at once. ``model`` is a
     :class:`~OpenGLContext.character.model.CharacterModel`, and ``clips`` the
     :class:`~OpenGLContext.character.locomotion.ClipMap` that plays it; a world with no model
     makes characters that have no body to show. ``owned`` says the world is the game's alone,
     which :meth:`close` closes.
     """
 
-    def __init__(self, physics: Physics, ground: Callable[[float, float], float] | None = None,
+    def __init__(self, physics: Physics, ground: Callable[[Any, Any], Any] | None = None,
                  model: Any = None, clips: ClipMap | None = None, owned: bool = False) -> None:
         self.physics = physics
         self.model = model
@@ -67,26 +69,20 @@ class World:
         """The height of the ground at ``x`` across the hill and ``d`` metres down it."""
         return 0.0 if self._ground is None else float(self._ground(x, d))
 
+    def heights(self, x: Any, d: Any) -> np.ndarray:
+        """The heights of the ground at arrays ``x`` across the hill and ``d`` down it, in one call."""
+        if self._ground is None:
+            return _Level.sample(x, d)
+        return np.asarray(self._ground(x, d), dtype=np.float64)
+
     def spawn(self, capabilities: CharacterCapabilities, feet: tuple[float, float, float],
               gravity: float) -> Character:
-        """A character with its feet at ``feet``, stepped by the game and not by the frame."""
+        """A character with its feet at ``feet``, which the service's frame steps and animates."""
         found = self.physics.add_character(
             capabilities=capabilities, position=feet, gravity=gravity, model=self.model,
             animations=self.clips)
-        found.framed = False
         self.physics.flush()
         return found
-
-    def advance(self, dt: float) -> None:
-        """Step the world by ``dt`` seconds: the fixed steps they hold, with the hooks of each.
-
-        A span longer than the service takes in one frame (:data:`LONGEST_FRAME`) is stepped in
-        frames of that length, so none of it is dropped.
-        """
-        while dt > 0.0:
-            piece = min(dt, LONGEST_FRAME)
-            self.physics.frame(piece)
-            dt -= piece
 
     def close(self) -> None:
         """Close the physics service where this world made it."""

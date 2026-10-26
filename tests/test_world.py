@@ -35,7 +35,7 @@ def test_a_jump_is_the_closed_form_arc_to_a_millionth_of_a_metre_at_every_step(d
     expected, lands_on = closed_form(dt)
     assert body.jump()
     seen = []
-    for step in range(1, lands_on + 1):
+    for step in range(1, lands_on + 1):  # noqa: B007 the step the loop ends on is read after it
         body.advance(dt)
         if body.grounded:
             break

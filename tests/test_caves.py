@@ -70,6 +70,15 @@ def test_there_is_no_ceiling_in_the_open(world):
     assert not world.in_cave(cave.start - 5.0) and world.in_cave(cave.start + 5.0)
 
 
+def test_a_stretch_is_open_where_no_cave_reaches_into_it(world):
+    cave = first_cave(world)
+    assert world.open_between(cave.start - 30.0, cave.start - 5.0)
+    assert not world.open_between(cave.start - 30.0, cave.start + 0.5)
+    assert not world.open_between(cave.end - 0.5, cave.end + 30.0)
+    assert world.open_between(cave.end + 5.0, cave.end + 30.0)
+    assert not world.open_between(cave.start - 1.0, cave.end + 1.0)
+
+
 def test_the_ceiling_is_out_of_reach_at_the_mouth_and_at_the_far_end(world):
     for cave in world.caves_between(0.0, 60000.0):
         for d in (cave.start + 1.0, cave.start + 10.0, cave.end - 10.0, cave.end - 1.0):

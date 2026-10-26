@@ -1,10 +1,13 @@
 """The rules: collisions, treasure, and the end of a run."""
+import dataclasses
+
 import pytest
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner import game as g
 from openglcontext_hill_runner.events import Event
-from openglcontext_hill_runner.runner import START_SPEED
+from openglcontext_hill_runner.runner import MAX_SPEED, START_SPEED
+from openglcontext_hill_runner.world import LONGEST_FRAME
 
 FRAME = 1 / 60
 
@@ -173,7 +176,8 @@ def test_the_crashed_run_stands_still():
     game = g.Game(Empty(walls(30.0, 70.0, 110.0)))
     play(game, reaches(200))
     where = game.runner.distance
-    game.advance(1.0)
+    for _ in range(60):
+        game.advance(FRAME)
     assert game.runner.distance == where
 
 
@@ -183,10 +187,13 @@ def test_meters_run_is_the_distance_in_whole_metres():
     assert game.meters == int(game.runner.distance)
 
 
-def test_a_long_step_is_taken_in_small_ones_so_nothing_is_stepped_over():
+def test_the_longest_frame_is_taken_in_fixed_steps_so_nothing_is_stepped_over():
     game = g.Game(Empty([c.Obstacle(c.Kind.WALL, 1, 30.0)]))
     game.runner.distance = 25.0
-    heard = game.advance(1.0)
+    game.runner.speed = MAX_SPEED
+    heard = []
+    while game.runner.distance < 32.0 and game.state is g.State.RUNNING:
+        heard += game.advance(LONGEST_FRAME)
     assert game.hits == 1 and Event.CRASH in heard
 
 
@@ -335,7 +342,8 @@ def test_a_runner_with_fewer_coins_than_a_continue_costs_loses_the_run_and_keeps
     heard = play(game, lambda game: game.state is g.State.CRASHED)
     assert (game.coins, game.paying, game.hits) == (60, False, 1)
     assert Event.CRASH in heard and Event.HIT not in heard and Event.PAID not in heard
-    game.advance(g.STUMBLE_TIME * 2)
+    for _ in range(round(g.STUMBLE_TIME * 2 / FRAME)):
+        game.advance(FRAME)
     assert (game.state, game.coins) == (g.State.CRASHED, 60)
 
 
@@ -394,3 +402,17 @@ def test_a_slide_held_on_goes_under_barrier_after_barrier():
     play(game, lambda game: game.runner.distance > 170.0,
          lambda game, frame: game.runner.slide() if frame % 20 == 0 else None)
     assert game.hits == 0
+
+
+def test_the_physics_frame_runs_the_rules_with_no_loop_of_the_games():
+    """The service's frame takes the runner's steps with the rules in each, as a window's context
+    runs it; the character's capabilities are never rewritten for a step's pace."""
+    game = g.Game(Empty([c.Obstacle(c.Kind.WALL, 1, 30.0)]))
+    asked = dataclasses.replace(game.runner.character.capabilities)
+    heard = []
+    while game.state is g.State.RUNNING:
+        game.world.physics.frame(FRAME)
+        heard += game.heard()
+    assert game.hits == 1 and heard[-1] is Event.CRASH
+    assert game.runner.character.capabilities == asked
+    assert -float(game.runner.character.position[2]) == pytest.approx(game.runner.distance, abs=0.02)

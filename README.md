@@ -123,7 +123,7 @@ trail carries its runner onto the nearest path of it.
 | Feature | From |
 | --- | --- |
 | The hill, one tile for each 72 m, made in worker processes as the runner nears it | `GeneratedTiles` with `maker`, `OpenGLContext.loaders.tiles3d.generated`, `.tileprocess` |
-| The runner: a capsule that stands on the ground, jumps under gravity of 42 m/s squared, slides, is knocked down and gets up, wearing the figure | `Physics.add_character` (`Character.step`, `animate`, `slide(steer=True)`, `extend_slide`, `knock_down`, `get_up`), `CharacterCapabilities.jumpFollowsSlope` |
+| The runner: a capsule that stands on the ground, jumps under gravity of 42 m/s squared, slides, is knocked down and gets up, wearing the figure, stepped and animated by the physics frame with the world | `Physics.add_character` (`set_move` with `speed`, the character's `before-step` and `after-step` handlers, `slide(steer=True)`, `extend_slide`, `knock_down`, `get_up`), `CharacterCapabilities.jumpFollowsSlope` |
 | Which clip shows what the runner does: `Jog_Fwd_Loop` and `Sprint_Loop` by speed, `Jump_Start`, `Jump_Loop`, `Slide`, `Roll` and `Death01`; the foot falls | `OpenGLContext.character.CharacterModel`, `locomotion.ClipMap` and `Locomotion`, `Character` `footstep` events |
 | The runner turned to where it goes, tipped to the slope and leaned into a hop | `OpenGLContext.character.facing.Facing` |
 | Sun with cascaded shadow maps fitted to `shadowDistance` and fading out at its end, PBR materials, fog | `DirectionalLight`, `ContextDefinition.shadowDistance`, the PBR pass, `Fog` |
@@ -135,12 +135,40 @@ trail carries its runner onto the nearest path of it.
 | Grass, ferns, nettles, flowers on the forest floor | `GroundCover`, from the forest demo's art: the grass and the other plants as two nodes (`groundcover`) |
 | Chase camera: the look point glides ahead of the runner, the camera stands back further at speed, and the arm is shortened to what a sphere swept along it meets | `OpenGLContext.move.followcam.FollowCamera` (`look_ahead`, `smooth_time`, `sweep`, `constrain`), `Physics.sweep_sphere` |
 | HUD, with the edge shading of damage; main, pause and end-of-run screens | `OpenGLContext.ui.hudwidgets` (`DamageIndicator`: `level`, `hurt_all`), `OpenGLContext.ui` panels |
-| The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `Proxy.heightfield` (the ground), `add_static` (`blocks_characters=False` for the barriers and the tunnel), `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second |
+| The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `Proxy.heightfield` (the ground), `add_static` (`blocks_characters=False` for the barriers and the tunnel), `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second by the context's physics frame after `OnIdle`, and paused by `enable(False)` while a screen is up |
 | Music, footsteps, grunt, slide, coins | `context.audio` (`OpenGLContext.audio.manager.Audio`): `play` with `gain`, `rate`, `priority` and `loop`, and `muffle` for the pause screen |
 
 ## How it is put together
 
 The rules have no GL and are tested without a window.
+
+### How a frame is stepped
+
+The physics service steps the world and the runner's character at 120 fixed steps a second. In the
+window the context runs that frame after `OnIdle`: `OnIdle` gives the pilot's commands
+(`Session.before_frame`), the service takes the world's steps and then the character's, and a frame
+hook added after the physics frame hears what happened, keeps the hill's bodies near the runner and
+moves the camera (`Session.after_frame`). Without a window, `Session.step(dt)` and `Game.advance(dt)`
+call `physics.frame(dt)` themselves, which is how the tests and the pilot run; a frame longer than
+0.05 s is stepped as 0.05 s.
+
+The rules run in the character's own step handlers. Before each step the runner moves its place on
+the hill (speed, distance, the path and the glide of a hop) and gives the character the move toward
+that place with the speed that reaches it in the step (`set_move(direction, 'run', speed=)`). After
+the step it reads the landing, and the game judges what the runner takes and hits. A jump therefore
+has the same arc at any frame rate. The runner keeps to the paths of the `Landscape` with a move
+toward the path's centre each step rather than `Character.run_along`, since the paths are not a road
+course and the rules own the distance.
+
+### Hits are the rules'
+
+A hit is judged from the rules' bands and lanes, not from the world's contacts. The forgiveness at
+the feet and the head is a rule of the game, and the shapes in the world are close to the rules but
+not the same: a contact would turn a toe over a log, which the rules forgive, into a hit. The
+barriers and the tunnel are bodies the character walks through (`blocks_characters=False`), so the
+world reports no contact for them. The coins are triggers in the world, and a coin is still taken by
+the rules' reach across the path and along it, since a trigger event comes once a frame after the
+steps and the rules take a coin in the step that reaches it.
 
 | Module | Holds |
 | --- | --- |
@@ -148,14 +176,14 @@ The rules have no GL and are tested without a window.
 | `landscape` | The countries, and the land, ground layers, tree, cover and rock densities of each |
 | `runner` | The runner: speed, the path and the glide of a hop, which the rules own, and its character in the physics world: jumping, sliding, knocked down |
 | `world` | The physics world a run happens in, the height of the ground in it, and a world of its own with level ground |
-| `game` | The rules, run in the physics world's fixed steps: collisions, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
+| `game` | The rules, run after each of the runner's fixed steps: collisions, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
 | `atmosphere` | How dark and how hazy the air is at a distance: bright in the open, dark in a cave |
 | `pilot` | The autopilot; the test that every generated course can be run |
 | `cues` | Which clip plays, which sounds fire, when a foot lands |
-| `chase` | The point the camera follows |
+| `chase` | The engine's follow camera set for the hill, the point it follows, and the rule the caves add |
 | `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel; the runner walks through the barriers and the tunnel, since the rules judge a hit, and the camera's sweep and the coins meet them |
 | `spill` | The coins a hit throws: dynamic bodies that fall on the ground, settle and are removed after 4 s; the rules never read them |
-| `session` | One run advanced a frame at a time: the above, together |
+| `session` | One run advanced a frame at a time: the pilot's commands before the physics frame, and the events, the hill's bodies and the camera after it |
 | `tunnel`, `portal` | The tunnel of a cave (the arch swept along the trail, the rock cut into it, the floor) and the ground tessellated out to the rim of each opening |
 | `scenery`, `look`, `tiles` | The hill as meshes and materials, and the tile generator; where one country gives way to another the second ground is blended over the first |
 | `groundcover` | The grass, grown tall, and the other plants of the forest demo's art as two nodes, with where each grows |

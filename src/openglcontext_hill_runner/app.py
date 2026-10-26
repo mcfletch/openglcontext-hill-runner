@@ -1,8 +1,10 @@
 """The window: draws a :class:`~openglcontext_hill_runner.session.Session`.
 
 The rules, the pilot, the physics world, the runner's body in it and the camera are in the
-session and the modules under it. This class builds the scene, feeds the session the keys and the
-time that passed, and applies what a frame says to the mixer, the HUD and the camera.
+session and the modules under it. This class builds the scene and feeds the session the keys. The
+context's physics frame steps the world and the runner after ``OnIdle``, and a frame hook added
+after it applies what the frame says to the mixer, the HUD and the camera. A screen over the game
+pauses the physics world.
 """
 import contextlib
 import math
@@ -38,7 +40,7 @@ from openglcontext_hill_runner.hud import RunHud
 from openglcontext_hill_runner.landscape import Landscape
 from openglcontext_hill_runner.look import make_look
 from openglcontext_hill_runner.runner import GRAVITY, MAX_SPEED
-from openglcontext_hill_runner.session import Frame, Session
+from openglcontext_hill_runner.session import MAX_FRAME, Frame, Session
 from openglcontext_hill_runner.sound import Sounds
 from openglcontext_hill_runner.spill import Spill
 from openglcontext_hill_runner.tiles import HillTiles
@@ -89,15 +91,12 @@ class RunnerContext(RecordingMixin, Context):
     #: PBR program's optional parts (glass, mirrors, zones, volumes, texture layers), so the
     #: program is compiled without them, which halves the GPU time of the terrain on an Intel UHD 630.
     #: The physics world holds only the bodies the game adds (the hill, in ``HillBodies``), not the
-    #: shapes of the scene, steps in the session's frame at 120 steps a second under the runner's
-    #: gravity, and takes no frame longer than the game does.
+    #: shapes of the scene, steps at 120 steps a second under the runner's gravity, and takes no
+    #: frame longer than the game does.
     contextDefinition = ContextDefinition(
         navigation=None, title='Hill Runner', shadows=True, shadowCascades=3,
         shadowDistance=0.85 * NEAR_RADIUS, vsync=True, shaderFeatures='none',
         physics=definition(GRAVITY))
-    #: The session steps the physics world with the rest of the run, and not while the game is
-    #: paused.
-    stepsPhysics = False
 
     #: Set by ``run.main`` from the command line.
     seed = 1
@@ -114,6 +113,8 @@ class RunnerContext(RecordingMixin, Context):
     main_menu = False
     #: The video to record the run to, or None to play.
     record_request: RecordingRequest | None = None
+    #: The run being played, made by the first ``_start``.
+    session: Session
 
     #: The game opens on its own screen; Alt+F brings up the engine's developer overlay.
     debugOverlayStartsVisible = False
@@ -132,9 +133,12 @@ class RunnerContext(RecordingMixin, Context):
         self.addHUDLayer(self.hud.layer)
         self.treasure = TreasureField(self.look)
         self.spill = Spill(self.physics, node=self.treasure.coin_node)
+        # Added after the physics frame, which Spill's use of the service has made.
+        self._elapsed: float | None = None
+        self._held = False
+        self.renderQueue.on_frame(self._after_physics)
         self.woods: woods.Woods | None = None
         self.cover: Cover | None = None
-        self.session: Session | None = None
         self.clips = cues.clip_map(MAX_SPEED)
         self.platform.setFrustum(fieldOfView=FOV, near=0.3, far=REACH + 150.0)
         self.terrain: GeneratedTiles | None = None
@@ -175,8 +179,9 @@ class RunnerContext(RecordingMixin, Context):
             self._plant_the_forest(self.land)
         tiles = HillTiles(self.land, self.look, trees=self.woods is None)
         self.spill.clear()
-        if self.session is not None:
-            self.session.close()
+        previous: Session | None = getattr(self, 'session', None)
+        if previous is not None:
+            previous.close()
         self.session = Session(self.land, demo=self.demo, physics=self.physics, model=self.model,
                                clips=self.clips, walls=tiles.walls, platform=self.platform)
         self.terrain = GeneratedTiles(tiles, reach=REACH, fovy=FOV, maker=tiles.maker)
@@ -188,7 +193,7 @@ class RunnerContext(RecordingMixin, Context):
         self._game_over_shown = False
         self.hud.reset()
         self._last = systemTime()
-        self.session.step(0.0)
+        self.session.after_frame(0.0)
         self.session.chase.apply()
         self._breathe()
         self.terrain.prime(self._eye(), self._viewport_height())
@@ -285,22 +290,35 @@ class RunnerContext(RecordingMixin, Context):
 
     # -- the frame ------------------------------------------------------------
     def OnIdle(self, *arguments: Any) -> Any:  # noqa: ARG002 OpenGLContext OnIdle callback signature
-        """Run the game for the time since the last frame, unless a screen is up, and show it."""
+        """Give the frame's commands and let the physics frame run, unless a screen is up or the
+        recording has not begun."""
         now = systemTime()
-        elapsed = now - self._last
+        elapsed = min(now - self._last, MAX_FRAME)
         self._last = now
-        if self.awaiting_recording:
-            elapsed = 0.0
         paused = self.overlays.visible
         self.mixer.pause(paused)
-        if not paused:
-            self._apply(self.session.step(elapsed), now)
-            if self.session.over and not self._game_over_shown:
-                self._game_over_shown = True
-                self.pushOverlay(menu.game_over_panel(
-                    self.session.game, on_retry=self._restart, on_quit=self.OnQuit))
+        held = paused or self.awaiting_recording
+        if held != self._held:
+            self._held = held
+            self.physics.enable(not held)
+        if paused:
+            self._elapsed = None
+        else:
+            self._elapsed = 0.0 if held else elapsed
+            self.session.before_frame()
         self.triggerRedraw(1)
         return 1
+
+    def _after_physics(self) -> None:
+        """After the physics frame: show what it did, and the end-of-run screen once it is time."""
+        elapsed, self._elapsed = self._elapsed, None
+        if elapsed is None:
+            return
+        self._apply(self.session.after_frame(elapsed), self._last)
+        if self.session.over and not self._game_over_shown:
+            self._game_over_shown = True
+            self.pushOverlay(menu.game_over_panel(
+                self.session.game, on_retry=self._restart, on_quit=self.OnQuit))
 
     def presentFrame(self) -> Any:
         """Offer the finished frame to the recording, then show it.

@@ -1,20 +1,21 @@
 """A run: the runner on the course, what it collects and what ends it. No GL.
 
-The rules run in the physics world's fixed steps. Before each step the runner moves (its
-character, the speed, the path), and after it the rules look at where it is: what it takes, what
-it hits, and whether it has got up. A step at full speed carries the runner 0.2 m, and an
-obstacle is under a metre deep.
+The rules run in the fixed steps the physics service takes the runner's character in, through the
+character's step handlers. Before each step the runner moves (the speed, the path, the move it
+gives its character), and after it the rules look at where it is: what it takes, what it hits, and
+whether it has got up. A step at full speed carries the runner 0.2 m, and an obstacle is under a
+metre deep. The service's frame takes the steps: the window's context runs it after ``OnIdle``,
+and :meth:`Game.advance` runs it where there is no window.
 """
 import enum
-from typing import Any
 
-from OpenGLContext.physics.callbacks import physics_callback
-from OpenGLContext.physics.handlers import Handler
+from OpenGLContext.physics.character import CharacterStep
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner.events import Event
 from openglcontext_hill_runner.runner import GRAVITY, Runner
 from openglcontext_hill_runner.world import World
+
 #: Half the width of the runner's body, and of its depth along the track.
 BODY_HALF_WIDTH = 0.15
 BODY_HALF_DEPTH = 0.25
@@ -57,33 +58,29 @@ class Game:
     in; a game with none has a world of its own with level ground.
     """
 
+    #: The body that runs the course; a new one for each run.
+    runner: Runner
+
     def __init__(self, course: c.Course, world: World | None = None) -> None:
         self.course = course
         self.world = world if world is not None else World.level(GRAVITY)
-        physics = self.world.physics
-        #: The step hooks that run the rules; they end with the game.
-        self._hooks: list[Handler | None] = [
-            physics.addEventHandler('before-step', function=self._before_step),
-            physics.addEventHandler('after-step', function=self._after_step)]
         self._heard: list[Event] = []
         self._halted = False
-        self._ticked = 0.0
         self._failure: Exception | None = None
         self.restart()
 
     def close(self) -> None:
-        """Stop the rules, take the runner out of the world, and close the world if it is the game's."""
-        for hook in self._hooks:
-            if hook is not None:
-                hook.cancel()
+        """Take the runner out of the world, and close the world if it is the game's."""
         self.runner.character.remove()
         self.world.close()
 
     def restart(self) -> None:
         """Back to the start line with nothing collected."""
         if hasattr(self, 'runner'):
+            self.runner.character.addEventHandler('after-step', None)
             self.runner.character.remove()
         self.runner = Runner(self.course, world=self.world)
+        self.runner.character.addEventHandler('after-step', function=self._after_step)
         self.state = State.RUNNING
         #: Coins in hand: a pickup adds its value, and a hit takes :data:`CONTINUE_COST`.
         self.coins = 0
@@ -125,45 +122,34 @@ class Game:
         return picked
 
     def advance(self, dt: float) -> list[Event]:
-        """Run for ``dt`` seconds; returns what happened, in order.
+        """Run the physics service's frame for ``dt`` seconds, where no window runs it; returns
+        what happened, in order (:meth:`heard`)."""
+        self.world.physics.frame(dt)
+        return self.heard()
 
-        The world steps the whole fixed steps ``dt`` holds, the rules run in each, and a hit ends
-        the rules for the steps of the frame that are left.
+    def heard(self) -> list[Event]:
+        """What happened since this was last called, in order: the rules' events of each step and
+        the body's footsteps. Called once a frame, after the service's frame.
+
+        A hit ends the rules for the steps of its frame that are left; they run again from the
+        next frame.
         """
-        self._heard = []
-        self._halted = False
-        self._ticked = 0.0
-        self.world.advance(dt)
         failure, self._failure = self._failure, None
         if failure is not None:
             raise failure
-        self.runner.animate(self._ticked)
-        self._heard += self.runner.drain_events()
-        return self._heard
+        self.runner.raise_failure()
+        heard, self._heard = self._heard + self.runner.drain_events(), []
+        self._halted = False
+        return heard
 
     # -- the fixed steps --
-    @physics_callback
-    def _before_step(self, step: Any) -> None:
-        """The runner moves: on its way, or lying where it fell."""
-        self._ticked += step.dt
-        if self._halted or self._failure is not None:
-            return
-        try:
-            if self.state is State.RUNNING:
-                self.runner.advance(step.dt)
-            else:
-                self.runner.rest(step.dt)
-        except Exception as error:  # noqa: BLE001 raised again from advance(), outside the step
-            self._failure = error
-
-    @physics_callback
-    def _after_step(self, step: Any) -> None:
-        """The rules look at where the runner is."""
+    def _after_step(self, step: CharacterStep) -> None:
+        """The rules look at where the runner is, after the runner's own handler has moved it."""
         if self._halted or self._failure is not None:
             return
         try:
             self._heard += self._rules(step.dt)
-        except Exception as error:  # noqa: BLE001 raised again from advance(), outside the step
+        except Exception as error:  # noqa: BLE001 raised again from heard(), outside the step
             self._failure = error
 
     def _rules(self, dt: float) -> list[Event]:

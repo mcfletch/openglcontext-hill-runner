@@ -6,16 +6,18 @@ path, the height and the shape of the body.
 
 The rules own where the runner is along the hill and across it: the distance, the speed, the path
 it is on and the hop that glides it to the next. The body is the engine's character, a capsule
-that is told each step where to go and that stands on the ground, jumps under constant gravity,
-slides, falls and lies down as the physics service has it do. Its height above the ground, its
-shape and whether it stands on the ground are the rules' to read. No GL, no clock: the caller says
-how much time has passed.
+that stands on the ground, jumps under constant gravity, slides, falls and lies down as the
+physics service has it do. The rules run in the character's own step handlers: before each step
+they move the place the body should be and give the character the move and the speed that reach
+it in the step, and after it they read the landing. Its height above the ground, its shape and
+whether it stands on the ground are the rules' to read. The physics service's frame steps the
+character with the world; :meth:`Runner.advance` takes one step by hand. No GL, no clock.
 """
 import math
 from typing import Any
 
 from omi_physics.character import CharacterCapabilities, CharacterState
-from OpenGLContext.physics.character import Character
+from OpenGLContext.physics.character import Character, CharacterStep
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner.events import Event
@@ -52,9 +54,10 @@ LEAN_PER_ACCELERATION = HOP_LEAN / (c.LANE_WIDTH / HOP_TIME * 60.0)
 def capabilities() -> CharacterCapabilities:
     """What the runner's character can do: jump :data:`~openglcontext_hill_runner.course.JUMP_PEAK`
     high at the full speed it runs at, with no coyote time or buffered jump, as tall as the rules
-    say, and as low in a slide."""
+    say, and as low in a slide. Each move gives its own speed; a crouch allows any speed up to
+    :data:`CATCH_UP`."""
     return CharacterCapabilities(
-        runSpeed=START_SPEED, crouchSpeed=START_SPEED, jumpHeight=c.JUMP_PEAK, jumpFollowsSlope=True,
+        runSpeed=MAX_SPEED, crouchSpeed=CATCH_UP, jumpHeight=c.JUMP_PEAK, jumpFollowsSlope=True,
         airControl=1.0, standHeight=c.STAND_HEIGHT, crouchHeight=c.SLIDE_HEIGHT,
         radius=BODY_RADIUS, coyoteTime=0.0, jumpBuffer=0.0)
 
@@ -89,8 +92,12 @@ class Runner:
             facing.reset(math.pi)
             facing.lean, facing.max_lean, facing.lean_rate = (LEAN_PER_ACCELERATION, HOP_LEAN,
                                                               LEAN_RATE)
-        self.character.addEventHandler('footstep', function=self._footfall)
+        #: An exception the rules raised in a step, which :meth:`raise_failure` raises.
+        self._failure: Exception | None = None
         self.character.step(0.0)
+        self.character.addEventHandler('footstep', function=self._footfall)
+        self.character.addEventHandler('before-step', function=self._before_step)
+        self.character.addEventHandler('after-step', function=self._after_step)
         self._stand = 0.0
         self._settle()
 
@@ -245,10 +252,44 @@ class Runner:
 
     # -- time --
     def advance(self, dt: float) -> None:
-        """Run for ``dt`` seconds: faster, further down the hill, and through the air or a hop."""
-        if self.stunned:
-            self.rest(dt)
+        """Take one step of ``dt`` seconds by hand: the rules before it, the character's step and
+        the landing after it. The physics service's frame takes the same steps by itself."""
+        self.character.step(dt)
+        self.raise_failure()
+
+    def raise_failure(self) -> None:
+        """Raise the exception the rules raised in a step since this was last called, if any."""
+        failure, self._failure = self._failure, None
+        if failure is not None:
+            raise failure
+
+    def _before_step(self, step: CharacterStep) -> None:
+        """Before a step: run faster, further down the hill and through a hop, and tell the
+        character the move that follows; a body knocked down is told to stay still."""
+        if self._failure is not None:
             return
+        try:
+            if self.stunned:
+                self.character.set_move((0.0, 0.0, 0.0))
+            else:
+                self._run(step.dt)
+        except Exception as error:  # noqa: BLE001 raised again from raise_failure(), outside the step
+            self._failure = error
+
+    def _after_step(self, step: CharacterStep) -> None:  # noqa: ARG002 the character's step handler signature
+        """After a step: tell of a landing, or settle the body that is down."""
+        if self._failure is not None:
+            return
+        try:
+            if self.stunned:
+                self._settle()
+            else:
+                self._land()
+        except Exception as error:  # noqa: BLE001 raised again from raise_failure(), outside the step
+            self._failure = error
+
+    def _run(self, dt: float) -> None:
+        """The rules of a step of ``dt`` seconds, up to the move they give the character."""
         self.speed = min(MAX_SPEED, self.speed + ACCELERATION * dt)
         self.distance += self.speed * dt
         lanes = self.course.lanes_at(self.distance)
@@ -262,13 +303,6 @@ class Runner:
         if self._slide_left == 0.0:
             self._slide_age = 0.0
         self._follow(dt)
-        self._land()
-
-    def rest(self, dt: float) -> None:
-        """Stay where the body is for ``dt`` seconds, falling if there is no ground under it."""
-        self.character.set_move((0.0, 0.0, 0.0))
-        self.character.step(dt)
-        self._settle()
 
     def _glide(self, dt: float) -> None:
         """Carry the body onto the middle of its path, a path's width in HOP_TIME."""
@@ -276,23 +310,20 @@ class Runner:
         self.offset -= max(-step, min(step, self.offset))
 
     def _follow(self, dt: float) -> None:
-        """Step the character toward the place the rules have the body: at the pace that covers the
-        distance in ``dt``, so it arrives as the rules do."""
+        """Move the character toward the place the rules have the body, at the pace that covers
+        the distance in ``dt``, so it arrives as the rules do."""
         character = self.character
         here = character.position
         across, along = self.x - float(here[0]), -self.distance - float(here[2])
         gap = math.hypot(across, along)
         if dt > 0.0 and gap > 1e-9:
-            pace = min(gap / dt, CATCH_UP)
-            character.capabilities.runSpeed = character.capabilities.crouchSpeed = pace
-            character.set_move((across, 0.0, along), 'run')
+            character.set_move((across, 0.0, along), 'run', speed=min(gap / dt, CATCH_UP))
         else:
             character.set_move((0.0, 0.0, 0.0))
         if self._slide_left == 0.0:
             character.end_slide()
             if character.crouching:
                 character.set_crouch(False)
-        character.step(dt)
 
     def _land(self) -> None:
         """Tell of a landing, slide at once if the slide was pressed in the air, and note how
@@ -318,7 +349,3 @@ class Runner:
     def _footfall(self, step: Any) -> None:  # noqa: ARG002 the character's footstep handler signature
         """A foot of the model landed."""
         self._events.append(Event.STEP)
-
-    def animate(self, dt: float) -> None:
-        """Play the body's clips and turn it for the ``dt`` seconds since this was last called."""
-        self.character.animate(dt)

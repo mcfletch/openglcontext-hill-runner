@@ -146,13 +146,33 @@ class HillBodies:
                 return there.barriers[thing]
         return None
 
-    def footing(self, x: float, d: float) -> float:
+    def footing(self, x: Any, d: Any) -> Any:
         """The height of the ground at ``x`` across the hill and ``d`` metres down it, as the
-        ground body has it: what the character stands on."""
-        there = self._chunks.get(c.chunk_index(d))
+        ground body has it: what the character stands on. A number for numbers, an array for
+        arrays."""
+        if np.ndim(x) == 0 and np.ndim(d) == 0:
+            there = self._chunks.get(c.chunk_index(float(d)))
+            if there is None:
+                return float(self.land.footing(x, d))
+            return float(there.surface.sample(x, -d))
+        x, d = np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(d, dtype=np.float64))
+        keys = np.maximum(0, np.floor_divide(d, c.CHUNK_LENGTH)).astype(np.intp)
+        first, last = int(keys.min()), int(keys.max())
+        if first == last:
+            return self._footing_in(first, x, d)
+        out = np.empty(d.shape)
+        for key in range(first, last + 1):
+            here = keys == key
+            if here.any():
+                out[here] = self._footing_in(key, x[here], d[here])
+        return out
+
+    def _footing_in(self, key: int, x: np.ndarray, d: np.ndarray) -> np.ndarray:
+        """The footing at arrays ``x`` and ``d`` that are all in chunk ``key``."""
+        there = self._chunks.get(key)
         if there is None:
-            return float(self.land.footing(x, d))
-        return float(there.surface.sample(x, -d))
+            return np.asarray(self.land.footing(x, d), dtype=np.float64)
+        return there.surface.sample(x, -d)
 
     # -- keeping up with the runner --
     def update(self, distance: float) -> None:
