@@ -16,7 +16,7 @@ character with the world; :meth:`Runner.advance` takes one step by hand. No GL, 
 import math
 from typing import Any
 
-from omi_physics.character import CharacterCapabilities, CharacterState
+from OpenGLContext.physics import CharacterCapabilities, CharacterState
 from OpenGLContext.physics.character import Character, CharacterStep
 
 from openglcontext_hill_runner import course as c
@@ -123,7 +123,7 @@ class Runner:
     @property
     def rising(self) -> bool:
         """Whether the body is on its way up in a jump."""
-        return bool(self.character.controller.vy > 0.0)
+        return bool(self.character.vertical_speed > 0.0)
 
     @property
     def sliding(self) -> bool:
@@ -149,7 +149,7 @@ class Runner:
     def body_height(self) -> float:
         """How tall the body is: standing, low in a slide, and rising through the last
         :data:`SLIDE_RISE` of it."""
-        return float(self.character.controller.height)
+        return self.character.height
 
     @property
     def band(self) -> tuple[float, float]:
@@ -341,7 +341,7 @@ class Runner:
         """While the feet are on the ground, end the slide the body has stood up from and remember
         how far above the ground the capsule's base rests."""
         if self.character.grounded:
-            if self._slide_left > 0.0 and self.character.state is not CharacterState.SLIDING:
+            if self._slide_left > 0.0 and self.character.motion_state is not CharacterState.SLIDING:
                 self._slide_left = self._slide_age = 0.0
             feet = float(self.character.position[1])
             self._stand = feet - self.world.ground(self.x, self.distance)

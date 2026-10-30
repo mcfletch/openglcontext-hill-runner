@@ -12,8 +12,8 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from omi_physics.character import CharacterCapabilities
 from OpenGLContext.character.locomotion import ClipMap
+from OpenGLContext.physics import CharacterCapabilities
 from OpenGLContext.physics.character import Character
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.physics.settings import PhysicsDefinition

@@ -22,11 +22,12 @@ REACH = 0.11
 
 def touching(session, body):
     """Whether the runner's capsule, widened by :data:`REACH`, overlaps ``body``."""
-    controller = session.game.runner.character.controller
-    height = float(controller.height)
-    radius = float(controller.caps.radius) + REACH
-    probe = Proxy.capsule(max(height - 2.0 * float(controller.caps.radius), 1e-3), radius)
-    found = session.physics.overlap(probe, tuple(float(v) for v in controller.position))
+    character = session.game.runner.character
+    height = character.height
+    probe = Proxy.capsule(max(height - 2.0 * character.radius, 1e-3), character.radius + REACH)
+    feet = character.position
+    centre = (float(feet[0]), float(feet[1]) + height / 2.0, float(feet[2]))
+    found = session.physics.overlap(probe, centre)
     return body in found
 
 

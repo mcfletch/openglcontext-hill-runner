@@ -601,7 +601,7 @@ class Watching(RunnerContext):
                                        (0.0, -1.0, 0.0), 300.0, skip=runner.character.body)
             floor = float(self.land.footing(runner.x, runner.distance))
             print('CHUNKS', self.session.bodies.chunks, 'GROUND', abs(hit.point[1] - floor) < 0.1,
-                  'STEPPED', self.physics.world.step_count > 0, flush=True)
+                  'STEPPED', self.physics.time > 0.0, flush=True)
         return super().OnIdle(*arguments)
 
 

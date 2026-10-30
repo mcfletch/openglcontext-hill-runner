@@ -249,5 +249,4 @@ def test_the_ground_body_is_the_engines_height_field_of_the_lattice(physics, lan
     x, d = ground.x0 + 3.0, 250.0
     hit = physics.raycast((x, 50.0, -d), DOWN, 200.0)
     assert hit.point[1] == pytest.approx(float(ground.sample(x, -d)), abs=1e-9)
-    assert physics.world is not None
-    assert hit.body.kind == 'static' and hit.body.proxy.shape.type == 'heightfield'
+    assert hit.body.kind == 'static' and hit.body.proxy.kind == 'heightfield'
