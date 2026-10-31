@@ -13,7 +13,7 @@ from OpenGLContext.physics.character import CharacterStep
 
 from openglcontext_hill_runner import course as c
 from openglcontext_hill_runner.events import Event
-from openglcontext_hill_runner.runner import GRAVITY, Runner
+from openglcontext_hill_runner.runner import GRAVITY, Blow, Runner
 from openglcontext_hill_runner.world import World
 
 #: Half the width of the runner's body, and of its depth along the track.
@@ -38,6 +38,25 @@ CONTINUE_COST = 100
 PAY_RATE = CONTINUE_COST / STUMBLE_TIME
 #: How far short of the obstacle it hit the runner is left standing, in metres.
 KNOCKED_BACK = 0.1
+#: The last of the time down, in seconds, over which a runner that fell as a ragdoll blends from
+#: where its body lies into the animation: the roll the runner plays while down is at its lowest
+#: point when this much of the time is left, and rises from there to its feet.
+GET_UP_TIME = 0.68
+#: What strikes the falling body for each kind of obstacle, newton-seconds up the hill (+z) on the
+#: bone named: a log trips the shins and throws the body up (TRIP_LIFT, m/s), so it pitches
+#: forward onto the log or over it; a bough, a wall and a ceiling strike higher and throw the
+#: body back, and under a bough it slides on down the hill on its back.
+TRIP = 45.0
+TRIP_LIFT = 3.0
+STRIKE = 70.0
+BLOWS = {
+    c.Kind.LOW: Blow('leftLowerLeg', (0.0, 0.0, TRIP), TRIP_LIFT),
+    c.Kind.CREVICE: Blow('leftLowerLeg', (0.0, 0.0, TRIP / 2.0)),
+    c.Kind.HIGH: Blow('head', (0.0, 0.0, STRIKE / 2.0)),
+    c.Kind.WALL: Blow('chest', (0.0, 0.0, STRIKE)),
+}
+#: The blow of a head against a ceiling.
+CEILING = Blow('head', (0.0, 0.0, STRIKE / 2.0))
 
 
 class State(enum.Enum):
@@ -163,8 +182,10 @@ class Game:
         heard += self._collect()
         if self._hit():
             self.hits += 1
+            hit = self.crashed_into
+            blow = CEILING if hit is None else BLOWS[hit.kind]
             self._knock_back()
-            self.runner.knock_down()
+            self.runner.knock_down(blow)
             if self.coins < CONTINUE_COST:
                 self.state = State.CRASHED
                 self.runner.character.dead = True
@@ -192,6 +213,16 @@ class Game:
             if self.owed == 0:
                 heard.append(Event.PAID)
         self._down_for -= dt
+        if self.runner.tumbling and self._down_for <= GET_UP_TIME:
+            # The body has come to rest: the runner gets up where it lies, or short of the
+            # obstacle it lies on or in, and the recovery is counted from where it stands.
+            runner = self.runner
+            runner.stand_up(GET_UP_TIME)
+            under = self._obstacle_at()
+            if under is not None:
+                runner.distance = self._short_of(under)
+                runner.place(runner.distance)
+            self._last_hit = runner.distance
         if self._down_for <= 0.0 and self.owed == 0:
             self.state = State.RUNNING
             self.runner.get_up()
@@ -204,9 +235,27 @@ class Game:
         hit = self.crashed_into
         if hit is None:
             return
-        short = hit.distance - hit.depth / 2.0 - BODY_HALF_DEPTH - KNOCKED_BACK
-        self.runner.distance = min(self.runner.distance, short)
+        self.runner.distance = min(self.runner.distance, self._short_of(hit))
         self._last_hit = self.runner.distance
+
+    @staticmethod
+    def _short_of(obstacle: c.Obstacle) -> float:
+        """How far down the hill the runner stands just short of ``obstacle``."""
+        return obstacle.distance - obstacle.depth / 2.0 - BODY_HALF_DEPTH - KNOCKED_BACK
+
+    def _obstacle_at(self) -> c.Obstacle | None:
+        """The obstacle the runner's body is in, across the hill and along it, whatever its
+        height; None where it is clear of them all."""
+        runner = self.runner
+        reach = BODY_HALF_DEPTH + max(c.DEPTH.values()) / 2.0
+        for obstacle in self.course.obstacles_between(runner.distance - reach,
+                                                      runner.distance + reach):
+            if abs(obstacle.distance - runner.distance) >= BODY_HALF_DEPTH + obstacle.depth / 2:
+                continue
+            if any(abs(runner.x - self.course.lane_x(lane, runner.distance))
+                   < c.OBSTACLE_HALF_WIDTH + BODY_HALF_WIDTH for lane in obstacle.lanes):
+                return obstacle
+        return None
 
     def _hit(self) -> bool:
         """Whether the runner is in an obstacle it cannot be in, or its head is in the ceiling; records

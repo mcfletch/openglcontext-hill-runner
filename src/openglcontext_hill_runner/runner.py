@@ -12,10 +12,19 @@ they move the place the body should be and give the character the move and the s
 it in the step, and after it they read the landing. Its height above the ground, its shape and
 whether it stands on the ground are the rules' to read. The physics service's frame steps the
 character with the world; :meth:`Runner.advance` takes one step by hand. No GL, no clock.
+
+A runner wearing a humanoid model falls as a ragdoll (the engine's
+:class:`~OpenGLContext.character.ragdoll.CharacterRagdoll`). :meth:`Runner.knock_down` hands the
+body to it with the blow of what was hit, and it tumbles down the hill with the speed the runner
+had. While it tumbles the rules' place on the hill follows the pelvis, so the camera and the
+hill's bodies follow the body; :meth:`Runner.stand_up` stands the capsule where the body lies and
+blends the figure into the animation, and :meth:`Runner.get_up` runs on from there.
 """
 import math
+from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 from OpenGLContext.physics import CharacterCapabilities, CharacterState
 from OpenGLContext.physics.character import Character, CharacterStep
 
@@ -49,6 +58,17 @@ CATCH_UP = 3.0 * MAX_SPEED
 HOP_LEAN = 0.35
 LEAN_RATE = 30.0
 LEAN_PER_ACCELERATION = HOP_LEAN / (c.LANE_WIDTH / HOP_TIME * 60.0)
+
+
+@dataclass(frozen=True)
+class Blow:
+    """What strikes the runner's body as it falls: the bone it lands on, as the ragdoll names it,
+    the impulse in newton-seconds, and the upward speed in metres a second the whole body is
+    thrown with on top of the speed it ran at."""
+
+    bone: str
+    impulse: tuple[float, float, float]
+    lift: float = 0.0
 
 
 def capabilities() -> CharacterCapabilities:
@@ -184,9 +204,26 @@ class Runner:
         self.character.teleport((self.x, self.world.ground(self.x, distance), -distance))
         self._settle()
 
-    def knock_down(self) -> None:
+    @property
+    def tumbling(self) -> bool:
+        """Whether a ragdoll holds the body: from a fall until :meth:`stand_up`."""
+        ragdoll = self.character.ragdoll
+        return ragdoll is not None and ragdoll.tumbling
+
+    def knock_down(self, blow: Blow | None = None) -> None:
         """Stop dead on the ground where the rules have the body, whatever it was doing, and stay
-        down until :meth:`get_up`."""
+        down until :meth:`get_up`.
+
+        A runner that falls as a ragdoll hands its body to it first, moving as it moved and struck
+        by ``blow``; the capsule stays where the rules put it.
+        """
+        ragdoll = self.character.ragdoll
+        if ragdoll is not None:
+            if blow is None:
+                ragdoll.fall()
+            else:
+                ragdoll.fall(blow.impulse, blow.bone, velocity=np.asarray(
+                    self.character.velocity) + (0.0, blow.lift, 0.0))
         self.speed = 0.0
         self._slide_left = 0.0
         self._slide_age = 0.0
@@ -198,11 +235,31 @@ class Runner:
         self.character.set_move((0.0, 0.0, 0.0))
         self.character.knock_down()
 
+    def stand_up(self, blend: float) -> None:
+        """Stand the capsule where the fallen body lies, still down, and blend the figure from the
+        body's pose into the animation over ``blend`` seconds. The rules' place on the hill is
+        where it stands. A runner no ragdoll holds is already standing where it fell."""
+        ragdoll = self.character.ragdoll
+        if ragdoll is None or not ragdoll.tumbling:
+            return
+        feet = ragdoll.recover(blend)
+        self._at_body(float(feet[0]), float(feet[2]))
+        self._settle()
+
     def get_up(self) -> None:
         """Stand and run again from :data:`START_SPEED`: the speed gained is lost."""
+        self.stand_up(0.0)
         self.speed = START_SPEED
         self.stunned = False
         self.character.get_up()
+
+    def _at_body(self, x: float, z: float) -> None:
+        """Put the rules' place on the hill at ``x`` across and ``z`` along the world: the
+        distance, the nearest path there and how far the body is from its middle."""
+        self.distance = -z
+        lanes = self.course.lanes_at(self.distance)
+        self.lane = min(lanes, key=lambda lane: abs(self.course.lane_x(lane, self.distance) - x))
+        self.offset = x - self.course.lane_x(self.lane, self.distance)
 
     def _move_to(self, lane: int) -> None:
         """Change path without moving the body; the offset is what is left to glide."""
@@ -281,7 +338,11 @@ class Runner:
         if self._failure is not None:
             return
         try:
-            if self.stunned:
+            body = None if self.character.ragdoll is None else self.character.ragdoll.ragdoll
+            if body is not None:
+                pelvis = body.bones[0].position
+                self._at_body(float(pelvis[0]), float(pelvis[2]))
+            elif self.stunned:
                 self._settle()
             else:
                 self._land()

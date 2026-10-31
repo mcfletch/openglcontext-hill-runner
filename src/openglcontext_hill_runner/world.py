@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 from OpenGLContext.character.locomotion import ClipMap
+from OpenGLContext.character.ragdoll import RagdollRig
 from OpenGLContext.physics import CharacterCapabilities
 from OpenGLContext.physics.character import Character
 from OpenGLContext.physics.service import Physics
@@ -46,16 +47,20 @@ class World:
     here takes numbers or arrays, as :meth:`heights` asks it for many places at once. ``model`` is a
     :class:`~OpenGLContext.character.model.CharacterModel`, and ``clips`` the
     :class:`~OpenGLContext.character.locomotion.ClipMap` that plays it; a world with no model
-    makes characters that have no body to show. ``owned`` says the world is the game's alone,
-    which :meth:`close` closes.
+    makes characters that have no body to show. A model with a humanoid skeleton falls as a
+    ragdoll: ``ragdoll_rig`` is its :class:`~OpenGLContext.character.ragdoll.RagdollRig`, built
+    from the model by the first :meth:`spawn` where None and kept for the next. ``owned`` says the
+    world is the game's alone, which :meth:`close` closes.
     """
 
     def __init__(self, physics: Physics, ground: Callable[[Any, Any], Any] | None = None,
-                 model: Any = None, clips: ClipMap | None = None, owned: bool = False) -> None:
+                 model: Any = None, clips: ClipMap | None = None, owned: bool = False,
+                 ragdoll_rig: RagdollRig | None = None) -> None:
         self.physics = physics
         self.model = model
         self.clips = clips
         self.owned = owned
+        self.ragdoll_rig = ragdoll_rig
         self._ground = ground
 
     @classmethod
@@ -78,10 +83,14 @@ class World:
 
     def spawn(self, capabilities: CharacterCapabilities, feet: tuple[float, float, float],
               gravity: float) -> Character:
-        """A character with its feet at ``feet``, which the service's frame steps and animates."""
+        """A character with its feet at ``feet``, which the service's frame steps and animates;
+        wearing a humanoid model, it falls as a ragdoll (:attr:`Character.ragdoll`)."""
+        falls = self.model is not None and getattr(self.model, 'humanoid', None) is not None
         found = self.physics.add_character(
             capabilities=capabilities, position=feet, gravity=gravity, model=self.model,
-            animations=self.clips)
+            animations=self.clips, ragdoll=(self.ragdoll_rig or True) if falls else None)
+        if found.ragdoll is not None:
+            self.ragdoll_rig = found.ragdoll.rig
         self.physics.flush()
         return found
 

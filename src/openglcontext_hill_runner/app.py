@@ -182,8 +182,10 @@ class RunnerContext(RecordingMixin, Context):
         previous: Session | None = getattr(self, 'session', None)
         if previous is not None:
             previous.close()
+        rig = None if previous is None else previous.world.ragdoll_rig
         self.session = Session(self.land, demo=self.demo, physics=self.physics, model=self.model,
-                               clips=self.clips, walls=tiles.walls, platform=self.platform)
+                               clips=self.clips, walls=tiles.walls, platform=self.platform,
+                               ragdoll_rig=rig)
         self.terrain = GeneratedTiles(tiles, reach=REACH, fovy=FOV, maker=tiles.maker)
         self._fog = Fog(color=HAZE, visibilityRange=HAZE_RANGE)
         self._sun = DirectionalLight(direction=SUN, color=(1.0, 0.96, 0.88),

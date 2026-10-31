@@ -73,7 +73,10 @@ coins, score, hits and metres run.
 
 ### Hits and continues
 
-A hit knocks the runner down just short of the obstacle. It stays there for 1.3 s, rolling to its feet, with the keys doing nothing, and then runs on from 10 m/s: the speed gained is lost. Each hit costs a continue of 100 coins. The edges of the
+A hit knocks the runner down. Its body falls as a ragdoll, with the speed it ran at, and tumbles on down the hill
+or against the obstacle until it comes to rest; for the last 0.68 s of the 1.3 s it is down it rises from where it
+lies, and it runs on from there at 10 m/s: the speed gained is lost. A body that comes to rest on or in an obstacle
+gets up just short of it. The keys do nothing while the runner is down. Each hit costs a continue of 100 coins. The edges of the
 screen turn red and flash at the hit, and the coins flash red as they count down by 100 over the 1.3 s of the roll. When the 100 are paid the red clears and the runner
 runs on. A runner with fewer than 100 coins cannot buy a continue: the run is over at the hit, with the edges red, and the coins it has are kept and shown on the end screen. The score is not spent.
 Nothing hits the runner again for the next 15 m, so a row of obstacles is one hit.
@@ -124,6 +127,7 @@ trail carries its runner onto the nearest path of it.
 | --- | --- |
 | The hill, one tile for each 72 m, made in worker processes as the runner nears it | `GeneratedTiles` with `maker`, `OpenGLContext.loaders.tiles3d.generated`, `.tileprocess` |
 | The runner: a capsule that stands on the ground, jumps under gravity of 42 m/s squared, slides, is knocked down and gets up, wearing the figure, stepped and animated by the physics frame with the world | `Physics.add_character` (`set_move` with `speed`, the character's `before-step` and `after-step` handlers, `slide(steer=True)`, `extend_slide`, `knock_down`, `get_up`), `CharacterCapabilities.jumpFollowsSlope` |
+| The runner's fall: the body as a ragdoll from a hit until it gets up | `add_character(ragdoll=)`, `CharacterRagdoll` (`fall`, `recover`) |
 | Which clip shows what the runner does: `Jog_Fwd_Loop` and `Sprint_Loop` by speed, `Jump_Start`, `Jump_Loop`, `Slide`, `Roll` and `Death01`; the foot falls | `OpenGLContext.character.CharacterModel`, `locomotion.ClipMap` and `Locomotion`, `Character` `footstep` events |
 | The runner turned to where it goes, tipped to the slope and leaned into a hop | `OpenGLContext.character.facing.Facing` |
 | Sun with cascaded shadow maps fitted to `shadowDistance` and fading out at its end, PBR materials, fog | `DirectionalLight`, `ContextDefinition.shadowDistance`, the PBR pass, `Fog` |
@@ -170,13 +174,32 @@ world reports no contact for them. The coins are triggers in the world, and a co
 the rules' reach across the path and along it, since a trigger event comes once a frame after the
 steps and the rules take a coin in the step that reaches it.
 
+### Falls
+
+The runner falls as a ragdoll, the engine's `CharacterRagdoll`; the capsule stays the rules'. At a hit
+the rules knock the capsule down and hand the body to a ragdoll that starts in the pose the runner was
+drawn in, moving as the capsule moved, and struck by the blow of what it hit (`game.BLOWS`): a log trips
+the shins with 45 N s up the hill and throws the body up at 3 m/s, so it pitches forward onto the log;
+a bough strikes the head and a wall the chest, and the body goes over backwards, under a bough sliding on
+down the hill on its back; a crevice trips the shins more lightly, and there the body tumbles metres down
+the hill. Its motors hold the running pose for 0.12 s and let go over 0.2 s. While it tumbles, the rules'
+place on the hill follows the pelvis, so the camera and the hill's bodies follow the body. With
+`GET_UP_TIME` (0.68 s) of the time down left, the capsule stands where the body lies, or just short of the
+obstacle it lies on or in, and the figure blends from the body's last pose into the roll the runner plays
+while down, which is at its lowest point then and rises with the blend; at the end of the time down the
+runner runs on. A crash leaves the body lying until the run starts again.
+
+The bones are built once from the model at the first run and kept for the next. A runner on its feet
+holds no ragdoll and does no ragdoll work; the frame a runner trips costs about 2 ms more than the
+frames around it.
+
 | Module | Holds |
 | --- | --- |
 | `course` | Paths, the slope, the wandering trail, forks, caves and their ceilings, obstacles (a crevice among them), coins, jewels and hedges; a chunk is a function of the seed and its index |
 | `landscape` | The countries, and the land, ground layers, tree, cover and rock densities of each |
-| `runner` | The runner: speed, the path and the glide of a hop, which the rules own, and its character in the physics world: jumping, sliding, knocked down |
+| `runner` | The runner: speed, the path and the glide of a hop, which the rules own, and its character in the physics world: jumping, sliding, knocked down and falling as a ragdoll |
 | `world` | The physics world a run happens in, the height of the ground in it, and a world of its own with level ground |
-| `game` | The rules, run after each of the runner's fixed steps: collisions, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
+| `game` | The rules, run after each of the runner's fixed steps: collisions, the blow of each kind of obstacle, the fall and getting up, the continue bought with coins, head against a ceiling, treasure, the end of a run |
 | `atmosphere` | How dark and how hazy the air is at a distance: bright in the open, dark in a cave |
 | `pilot` | The autopilot; the test that every generated course can be run |
 | `cues` | Which clip plays, which sounds fire, when a foot lands |

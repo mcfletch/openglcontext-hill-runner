@@ -48,11 +48,13 @@ class Session:
     has a world of its own. ``model`` is the runner's :class:`CharacterModel`, which the engine's
     animation plays, and ``clips`` the :class:`ClipMap` that says how. ``walls`` is where the
     tunnels' meshes are as the tiles arrive, and ``platform`` the camera the window shows.
+    ``ragdoll_rig`` is the ragdoll the model falls as, built by an earlier session
+    (:attr:`World.ragdoll_rig <openglcontext_hill_runner.world.World.ragdoll_rig>`); None builds it.
     """
 
     def __init__(self, land: Landscape, demo: bool = False, physics: Physics | None = None,
                  model: Any = None, clips: ClipMap | None = None, walls: Any = None,
-                 platform: Any = None) -> None:
+                 platform: Any = None, ragdoll_rig: Any = None) -> None:
         self.land = land
         self.course = land.course
         self.physics = physics if physics is not None else Physics(w.definition(GRAVITY))
@@ -60,7 +62,7 @@ class Session:
         self.bodies = HillBodies(self.physics, land, walls)
         self.bodies.update(0.0)
         self.world = w.World(self.physics, ground=self.bodies.footing, model=model, clips=clips,
-                             owned=physics is None)
+                             owned=physics is None, ragdoll_rig=ragdoll_rig)
         self.game = Game(self.course, self.world)
         self.chase = Chase(self.game, platform, sweep=self._sweep)
         self.pilot = Pilot(self.game) if demo else None
