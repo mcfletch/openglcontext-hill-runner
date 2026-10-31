@@ -40,6 +40,7 @@ def test_every_clip_the_game_shows_is_one_the_library_names_for_the_role_it_play
     for role in ('run', 'sprint', 'jump_up', 'jump_down', 'fall', 'slide', 'down', 'death'):
         assert game.spec(role).clip == library.spec(role).clip, role
     assert set(game.clips()) == set(cues.CLIPS)
+    assert set(cues.CLIPS) <= set(library.clips())
     assert set(cues.CLIPS) <= set(model.clips)
     assert game.missing(model) == ()
 
