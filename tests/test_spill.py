@@ -35,8 +35,14 @@ def test_a_hit_scatters_coins_that_fly_up_and_come_down_on_the_ground(world):
     floor = float(land.footing(x, d))
     group.scatter((x, floor + 1.0, -d), now=0.0)
     assert len(group.children) == spill.COINS
-    run(physics, 0.15)
-    assert max(child.translation[1] for child in group.children) > floor + 1.5
+    # The slowest launch, UP[0] up, still rises UP[0]**2 / 2g (0.107 m at 42 m/s2)
+    # above where it started, whatever the scatter's seed.
+    rise = spill.UP[0] ** 2 / (2.0 * 42.0)
+    peak = floor + 1.0
+    for _ in range(round(0.3 / FRAME)):
+        physics.frame(FRAME)
+        peak = max(peak, max(float(child.translation[1]) for child in group.children))
+    assert peak > floor + 1.0 + 0.9 * rise
     run(physics, 2.5)
     for child in group.children:
         x_, y_, z_ = child.translation
