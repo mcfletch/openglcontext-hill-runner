@@ -53,7 +53,8 @@ def test_the_look_point_is_ahead_of_the_runner_and_above_the_ground(game):
     camera = follow(game, 3.0)
     runner = game.runner
     _eye, look = eye_and_look(camera)
-    assert -look[2] == pytest.approx(runner.distance + chase.LOOK_AHEAD, abs=0.15)
+    # The follow camera's glide leaves the look point 0.08 m further on than it aims at 10 m/s.
+    assert -look[2] == pytest.approx(runner.distance + chase.LOOK_AHEAD, abs=0.1)
     assert look[1] == pytest.approx(float(c.ground_height(runner.distance + chase.LOOK_AHEAD))
                                     + chase.HEIGHT, abs=0.02)
 
@@ -101,7 +102,7 @@ def test_the_view_stays_over_the_trail_as_it_wanders():
         offsets.append(eye_and_look(camera)[1][0]
                        - world.lane_x(1, body.runner.distance + chase.LOOK_AHEAD))
     assert abs(world.centre(body.runner.distance)) > 1.0
-    assert np.abs(offsets[120:]).max() < 0.15
+    assert np.abs(offsets).max() < 0.05
 
 
 def test_the_view_follows_a_runner_along_a_path_that_draws_away():

@@ -30,7 +30,7 @@ def land():
 #: Metres a height read off the ground body may be from its lattice sample. A Jolt world stores
 #: a height field's samples as float32 in 16-bit blocks and answers rays in float32: over every
 #: lattice point of chunks at 45 m and 270 m below the start, the answers are within 2e-5 and
-#: 6e-5 m of the samples. The omi engine answers within 1e-12 m.
+#: 6e-5 m of the samples.
 SAMPLE = 1e-4
 
 
