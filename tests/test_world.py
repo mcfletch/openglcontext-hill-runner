@@ -30,8 +30,12 @@ def closed_form(dt, limit=2.0):
 def test_a_jump_is_the_closed_form_arc_to_a_millionth_of_a_metre_at_every_step(dt):
     """The capsule is on the ground once a step ends within the ground probe (5 cm) of it, so it
     lands on the step that closed-form lands on or the one before; every step it is in the air for
-    has the closed form's height."""
-    body = r.Runner(c.Course(1))
+    has the closed form's height.
+
+    The world takes a tick a step (``tickHz`` of ``1 / dt``): a Jolt world advances by whole ticks
+    of its own rate, so a step shorter than its tick would show the pose of the tick before.
+    """
+    body = r.Runner(c.Course(1), world=w.World.level(r.GRAVITY, 1.0 / dt))
     expected, lands_on = closed_form(dt)
     assert body.jump()
     seen = []

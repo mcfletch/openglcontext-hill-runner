@@ -24,10 +24,10 @@ TICK_HZ = 120.0
 LONGEST_FRAME = 0.05
 
 
-def definition(gravity: float) -> PhysicsDefinition:
-    """How the game wants its physics world: stepped inline at :data:`TICK_HZ` steps a second,
-    with only the bodies the game adds, under gravity of ``gravity`` metres a second squared."""
-    return PhysicsDefinition(mode='inline', tickHz=TICK_HZ, maxCatchUp=LONGEST_FRAME,
+def definition(gravity: float, tick_hz: float = TICK_HZ) -> PhysicsDefinition:
+    """How the game wants its physics world: stepped inline at ``tick_hz`` steps a second, with
+    only the bodies the game adds, under gravity of ``gravity`` metres a second squared."""
+    return PhysicsDefinition(mode='inline', tickHz=tick_hz, maxCatchUp=LONGEST_FRAME,
                              colliders='explicit', gravity=(0.0, -gravity, 0.0))
 
 
@@ -59,9 +59,10 @@ class World:
         self._ground = ground
 
     @classmethod
-    def level(cls, gravity: float) -> "World":
-        """A world of its own with ground at height 0 and gravity of ``gravity`` metres a second squared."""
-        physics = Physics(definition(gravity))
+    def level(cls, gravity: float, tick_hz: float = TICK_HZ) -> "World":
+        """A world of its own with ground at height 0, gravity of ``gravity`` metres a second squared
+        and ``tick_hz`` steps a second."""
+        physics = Physics(definition(gravity, tick_hz))
         physics.add_ground(_Level())
         return cls(physics, owned=True)
 

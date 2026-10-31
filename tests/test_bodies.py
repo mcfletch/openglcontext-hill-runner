@@ -27,6 +27,13 @@ def land():
     return ls.Landscape(c.Course(1))
 
 
+#: Metres a height read off the ground body may be from its lattice sample. A Jolt world stores
+#: a height field's samples as float32 in 16-bit blocks and answers rays in float32: over every
+#: lattice point of chunks at 45 m and 270 m below the start, the answers are within 2e-5 and
+#: 6e-5 m of the samples. The omi engine answers within 1e-12 m.
+SAMPLE = 1e-4
+
+
 def resident(physics, land, distance, **named):
     """Bodies of ``land`` made for a runner at ``distance``, applied to the world."""
     found = bodies.HillBodies(physics, land, **named)
@@ -60,7 +67,7 @@ def test_the_ground_is_exact_at_the_points_of_its_lattice(physics, land):
     resident(physics, land, 250.0)
     for x, d in ((1.5, 260.0), (2.0, 261.5), (0.5, 240.0)):
         hit = physics.raycast((x, 50.0, -d), DOWN, 200.0)
-        assert hit.point[1] == pytest.approx(float(land.footing(x, d)), abs=1e-6)
+        assert hit.point[1] == pytest.approx(float(land.footing(x, d)), abs=SAMPLE)
 
 
 def test_the_ground_continues_across_the_joins_between_chunks(physics, land):
@@ -248,5 +255,5 @@ def test_the_ground_body_is_the_engines_height_field_of_the_lattice(physics, lan
     ground = bodies.ChunkGround(land, c.chunk_index(250.0))
     x, d = ground.x0 + 3.0, 250.0
     hit = physics.raycast((x, 50.0, -d), DOWN, 200.0)
-    assert hit.point[1] == pytest.approx(float(ground.sample(x, -d)), abs=1e-9)
+    assert hit.point[1] == pytest.approx(float(ground.sample(x, -d)), abs=SAMPLE)
     assert hit.body.kind == 'static' and hit.body.proxy.kind == 'heightfield'
