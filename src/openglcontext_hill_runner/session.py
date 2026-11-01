@@ -70,14 +70,15 @@ class Session:
         self.chase.advance(0.0)
 
     def _sweep(self, origin: Any, direction: Any, distance: float, radius: float) -> float | None:
-        """How far a sphere goes before it meets something that is not the runner or the ground.
+        """How far a sphere goes before it meets something that is not the runner, the ground or
+        a log or bough the runner jumps or slides past.
 
         The ground is left out because the camera's rule keeps it above the ground, and stepping a
         sphere along an arm against a height field costs more than the rest of the frame.
         """
         return self.physics.sweep_sphere(
             origin, direction, distance, radius,
-            skip=[self.game.runner.character.body, *self.bodies.grounds])
+            skip=[self.game.runner.character.body, *self.bodies.grounds, *self.bodies.crossings])
 
     def close(self) -> None:
         """Take the run out of the physics world, and close the world if the session made it."""

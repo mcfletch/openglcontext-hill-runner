@@ -9,7 +9,8 @@ it is on and the hop that glides it to the next. The body is the engine's charac
 that stands on the ground, jumps under constant gravity, slides, falls and lies down as the
 physics service has it do. The rules run in the character's own step handlers: before each step
 they move the place the body should be and give the character the move and the speed that reach
-it in the step, and after it they read the landing. Its height above the ground, its shape and
+it in the step, through a jump the rise that keeps its feet on the rules' arc over the ground, and
+after it they read the landing. Its height above the ground, its shape and
 whether it stands on the ground are the rules' to read. The physics service's frame steps the
 character with the world; :meth:`Runner.advance` takes one step by hand. No GL, no clock.
 
@@ -100,6 +101,8 @@ class Runner:
         self._slide_left = 0.0
         self._slide_age = 0.0
         self._slide_on_landing = False
+        #: Seconds since the jump the body is in left the ground, or None out of a jump.
+        self._flight: float | None = None
         self._events: list[Event] = []
         #: Whether the body is knocked down: it does as it is told by nothing.
         self.stunned = False
@@ -139,6 +142,24 @@ class Runner:
             return 0.0
         feet = float(self.character.position[1])
         return max(0.0, feet - self.world.ground(self.x, self.distance) - self._stand)
+
+    @property
+    def drawn(self) -> tuple[float, float, float]:
+        """Where the figure is drawn this frame: metres across the hill, metres down it, and the
+        height of its feet above the ground.
+
+        The physics frame draws the character between its last two fixed steps
+        (:attr:`Character.drawn_position <OpenGLContext.physics.character.Character.drawn_position>`),
+        a part step behind the rules' place, which moves on in whole steps. What follows the figure
+        on screen, the camera, reads this. A body a ragdoll holds is drawn where the rules follow it.
+        """
+        if self.tumbling:
+            return self.x, self.distance, self.height
+        feet = self.character.drawn_position
+        x, d = float(feet[0]), -float(feet[2])
+        if self.character.grounded:
+            return x, d, 0.0
+        return x, d, max(0.0, float(feet[1]) - self.world.ground(x, d) - self._stand)
 
     @property
     def rising(self) -> bool:
@@ -201,6 +222,7 @@ class Runner:
     def place(self, distance: float) -> None:
         """Put the body ``distance`` metres down the hill, standing on the ground there."""
         self.distance = distance
+        self._flight = None
         self.character.teleport((self.x, self.world.ground(self.x, distance), -distance))
         self._settle()
 
@@ -274,6 +296,7 @@ class Runner:
         self._end_slide()
         if not self.character.jump():
             return False
+        self._flight = 0.0
         self._events.append(Event.JUMP)
         return True
 
@@ -292,6 +315,7 @@ class Runner:
             self._begin_slide()
             self._events.append(Event.SLIDE)
         else:
+            self._flight = None
             self.character.apply_impulse((0.0, -FAST_FALL_SPEED, 0.0))
             self._slide_on_landing = True
         return True
@@ -363,7 +387,26 @@ class Runner:
         self._slide_left = max(0.0, self._slide_left - dt)
         if self._slide_left == 0.0:
             self._slide_age = 0.0
+        self._fly(dt)
         self._follow(dt)
+
+    def _fly(self, dt: float) -> None:
+        """Through a jump, give the body the rise that keeps its feet on the rules' arc over the
+        ground: :data:`JUMP_SPEED` up, slowed by :data:`GRAVITY`, measured from the ground under
+        the place the step reaches. Over a brow or into a hollow the jump is as high and as long
+        as on an even slope. Once the arc is back down to the ground the body falls onto it."""
+        if self._flight is None:
+            return
+        flown = self._flight + dt
+        if flown >= JUMP_TIME or dt <= 0.0:
+            self._flight = None
+            return
+        self._flight = flown
+        arc = JUMP_SPEED * flown - 0.5 * GRAVITY * flown * flown
+        wanted = self.world.ground(self.x, self.distance) + self._stand + arc
+        # A step of gravity takes vy * dt - g dt^2 / 2 off the height, exactly.
+        rise = (wanted - float(self.character.position[1])) / dt + 0.5 * GRAVITY * dt
+        self.character.apply_impulse((0.0, rise, 0.0))
 
     def _glide(self, dt: float) -> None:
         """Carry the body onto the middle of its path, a path's width in HOP_TIME."""
@@ -391,6 +434,7 @@ class Runner:
         high above the ground the body stands."""
         landing = self.character.landing
         if landing is not None:
+            self._flight = None
             self._events.append(Event.LAND)
             if self._slide_on_landing:
                 self._slide_on_landing = False

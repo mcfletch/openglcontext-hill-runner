@@ -137,7 +137,7 @@ trail carries its runner onto the nearest path of it.
 | Procedural textures for bark, sawn ends and the ground | `OpenGLContext.scenegraph.surfaces` |
 | Trees: the forest demo's models, real branches near and cards far, swapped a stretch at a time | `VegetationField.replant`, from the forest demo's art |
 | Grass, ferns, nettles, flowers on the forest floor | `GroundCover`, from the forest demo's art: the grass and the other plants as two nodes (`groundcover`) |
-| Chase camera: the look point glides ahead of the runner, the camera stands back further at speed, and the arm is shortened to what a sphere swept along it meets | `OpenGLContext.move.followcam.FollowCamera` (`look_ahead`, `smooth_time`, `sweep`, `constrain`), `Physics.sweep_sphere` |
+| Chase camera: the look point glides ahead of the runner, the camera stands back further at speed, and the arm is shortened to what a sphere swept along it meets between the camera and the runner (a wall, the walls and roof of a tunnel; not a log or a bough the runner jumps or slides past) | `OpenGLContext.move.followcam.FollowCamera` (`look_ahead`, `smooth_time`, `sweep`, `target(subject=)`, `snap`, `constrain`), `Physics.sweep_sphere` |
 | HUD, with the edge shading of damage; main, pause and end-of-run screens | `OpenGLContext.ui.hudwidgets` (`DamageIndicator`: `level`, `hurt_all`), `OpenGLContext.ui` panels |
 | The hill in the physics world: ground, logs, gates and walls, crevices, coins and tunnel walls, near the runner | `context.physics` (`OpenGLContext.physics.service.Physics`): `Proxy.heightfield` (the ground), `add_static` (`blocks_characters=False` for the barriers and the tunnel), `add_trigger`, `add_dynamic` (the coins a hit throws) and `Proxy.trimesh`, stepped inline at 120 steps a second by the context's physics frame after `OnIdle`, and paused by `enable(False)` while a screen is up |
 | Music, footsteps, grunt, slide, coins | `context.audio` (`OpenGLContext.audio.manager.Audio`): `play` with `gain`, `rate`, `priority` and `loop`, and `muffle` for the pause screen |
@@ -156,11 +156,22 @@ moves the camera (`Session.after_frame`). Without a window, `Session.step(dt)` a
 call `physics.frame(dt)` themselves, which is how the tests and the pilot run; a frame longer than
 0.05 s is stepped as 0.05 s.
 
+The frame draws the runner between its last two steps (`Character.drawn_position`), a part step
+behind the rules' place, which moves on in whole steps. The camera follows the runner where it is
+drawn (`Runner.drawn`), so the runner keeps its place in the picture at any frame rate and through a
+long frame. The lift of a jump is added to the camera after its glide, so the view rises and falls
+with the jump as it happens. `tests/test_playthrough.py` plays jumps and slides through a session
+at 30, 60 and 144 frames a second and through a 20 ms hitch, and holds the runner's figure inside the
+picture, in front of the camera and moving smoothly across it.
+
 The rules run in the character's own step handlers. Before each step the runner moves its place on
 the hill (speed, distance, the path and the glide of a hop) and gives the character the move toward
 that place with the speed that reaches it in the step (`set_move(direction, 'run', speed=)`). After
-the step it reads the landing, and the game judges what the runner takes and hits. A jump therefore
-has the same arc at any frame rate. The runner keeps to the paths of the `Landscape` with a move
+the step it reads the landing, and the game judges what the runner takes and hits. Through a jump
+the runner gives the character, before each step, the rise that keeps its feet on the rules' arc over
+the ground under it: up at `JUMP_SPEED`, slowed by 42 m/s squared, 1.5 m at the top and 0.53 s in
+the air, over a brow or into a hollow as on an even slope. A jump therefore has the same arc at any
+frame rate and anywhere on the hill. The runner keeps to the paths of the `Landscape` with a move
 toward the path's centre each step rather than `Character.run_along`, since the paths are not a road
 course and the rules own the distance.
 
@@ -204,7 +215,7 @@ frames around it.
 | `pilot` | The autopilot; the test that every generated course can be run |
 | `cues` | Which clip plays, which sounds fire, when a foot lands |
 | `chase` | The engine's follow camera set for the hill, the point it follows, and the rule the caves add |
-| `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel; the runner walks through the barriers and the tunnel, since the rules judge a hit, and the camera's sweep and the coins meet them |
+| `bodies` | The hill's bodies in the physics world, made as the runner nears them: a ground body of the footing on a half-metre lattice for each chunk, a box for each log, gate and wall, a trigger for each crevice, coin and jewel, and a mesh of the walls of a tunnel; the runner walks through the barriers and the tunnel, since the rules judge a hit, and the coins meet them, and the camera's sweep all but the logs and boughs |
 | `spill` | The coins a hit throws: dynamic bodies that fall on the ground, settle and are removed after 4 s; the rules never read them |
 | `session` | One run advanced a frame at a time: the pilot's commands before the physics frame, and the events, the hill's bodies and the camera after it |
 | `tunnel`, `portal` | The tunnel of a cave (the arch swept along the trail, the rock cut into it, the floor) and the ground tessellated out to the rim of each opening |

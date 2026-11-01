@@ -40,6 +40,23 @@
   The engine binds the nearest lights when a scene has more than the shader's slots.
 - Music: Medieval: Market Day (CC0), a faster folk loop than Virtual Rush.
 - Engine services: sounds play through `context.audio`; the hill is in `context.physics` (`bodies`): the footing of each chunk as a height field on a half-metre lattice (`ChunkGround`, 17 microseconds a query), a box for each barrier, a trigger for each crevice, coin and jewel, and the walls of a cave from the tile data (`TileData.walls`). A chunk has its bodies from 150 m ahead of the runner to 40 m behind it. A hit throws 12 coins (`spill`) as dynamic bodies, at most 48 at a time, each removed after 4 s. A log stays in the mesh of its tile and does not tumble.
+- Jumps and slides on the engine character (2026-11-01). On the Jolt character the runner left the
+  picture: the camera's sweep met the log or bough the runner was about to pass, between the runner and
+  the look point 3 m ahead, and pulled the camera in 2 m from the look point, in front of the runner
+  (seed 1's bough at 170 m: the runner 1.1 m behind the camera, 113 of 135 frames out of the picture at
+  30 fps). The camera snapped at a run's start glided up from rest and stood in front of a runner at
+  24 m/s for 9 frames. The camera followed the rules' place, which moves in whole 1/120 s steps, while
+  the figure is drawn between steps. The jump's lift went through the camera's glide and lagged it. A
+  slide begun at landing read the capsule 0.55 m high for a frame (`JoltController.read`). A ballistic
+  jump rose 2.04 m over a brow and 1.35 m on the steepest slope. Fixed: the runner is the camera's
+  subject (`FollowCamera.target(subject=)`, the sweep starts where the arm passes it), logs and boughs
+  are out of the sweep (`HillBodies.crossings`), `snap` starts the glide settled, the camera follows
+  `Runner.drawn`, the lift is added after the glide, `CAMERA_BACK` is 6.2 m so the figure and a slide
+  stay in the picture, and the runner keeps a jump on the rules' arc over the ground (`Runner._fly`).
+  `tests/test_playthrough.py` holds the figure in the picture, in front of the camera and moving
+  smoothly, at 30, 60 and 144 fps and through a 20 ms hitch; the suite before it stepped the camera
+  with the runner's own step at the frame's length, set the rules' distance directly and never
+  projected the runner through the camera.
 
 ## Open
 

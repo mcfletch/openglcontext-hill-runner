@@ -110,7 +110,7 @@ def test_the_view_follows_a_runner_along_a_path_that_draws_away():
     fork = next(f for f in world.forks_between(0.0, 12000.0) if f.side == 1)
     body = Running(world)
     body.runner.lane = 2
-    body.runner.distance = fork.start + 1.0
+    body.runner.place(fork.start + 1.0)
     camera = follow(body, 0.0)
     body.runner.hop(+1)
     worst = 0.0
@@ -128,7 +128,7 @@ def test_the_view_follows_a_runner_along_a_path_that_draws_away():
 def test_the_view_turns_to_where_the_runners_path_is_going():
     world = c.Course(5)
     body = g.Game(world)
-    body.runner.distance = 700.0
+    body.runner.place(700.0)
     camera = chase.Chase(body, ground=hill)
     ahead = world.lane_x(1, 700.0 + chase.HEADING_AHEAD) - world.lane_x(1, 700.0)
     assert ahead != 0.0
@@ -141,12 +141,12 @@ def test_the_view_turns_further_on_a_path_that_is_drawing_away():
     fork = next(f for f in world.forks_between(0.0, 12000.0) if f.side == 1)
     body = g.Game(world)
     body.runner.lane = 3
-    body.runner.distance = fork.start + 60.0
+    body.runner.place(fork.start + 60.0)
     assert chase.Chase(body, ground=hill).heading() > 0.15
 
 
 def test_the_camera_stands_back_from_the_look_point_along_the_runners_path_and_further_at_speed(game):
-    game.runner.distance = 700.0
+    game.runner.place(700.0)
     camera = follow(game, 3.0)
     runner = game.runner
     eye, look = eye_and_look(camera)
@@ -159,20 +159,25 @@ def test_the_camera_stands_back_from_the_look_point_along_the_runners_path_and_f
     assert runner.speed > 10.0
 
 
-def test_the_camera_is_pulled_back_by_what_the_arm_meets(game):
+def test_the_camera_is_pulled_in_to_what_the_arm_meets_behind_the_runner(game):
     swept = []
 
     def sweep(origin, direction, distance, radius):
         swept.append((np.array(origin), np.array(direction), distance, radius))
-        return 2.5
+        return 1.5
 
     camera = chase.Chase(game, sweep=sweep, ground=hill)
     camera.advance(0.0)
     for _ in range(60):
         camera.advance(FRAME)
     eye, look = eye_and_look(camera)
-    assert swept and swept[-1][3] == chase.AVOID_RADIUS
-    assert np.linalg.norm(eye - look) == pytest.approx(2.5, abs=0.05)
+    origin, direction, _distance, radius = swept[-1]
+    assert radius == chase.AVOID_RADIUS
+    # The sweep starts where the arm passes the runner, and the camera stands where it met something.
+    runner = game.runner
+    assert -origin[2] == pytest.approx(runner.distance, abs=0.6)
+    assert eye == pytest.approx(origin + direction * 1.5, abs=0.05)
+    assert -eye[2] < runner.distance - 0.5
 
 
 # -- under a ceiling --------------------------------------------------------------------
@@ -186,7 +191,7 @@ def low_and_high_places(world):
 
 def settled_at(world, distance, frames=300):
     body = g.Game(world)
-    body.runner.distance = distance
+    body.runner.place(distance)
     camera = follow(body, 0.0)
     for _ in range(frames):
         camera.advance(FRAME)
@@ -194,7 +199,7 @@ def settled_at(world, distance, frames=300):
 
 
 def test_in_the_open_the_camera_stands_where_it_always_has(game):
-    game.runner.distance = 200.0
+    game.runner.place(200.0)
     camera = follow(game, 2.0)
     eye, look = eye_and_look(camera)
     assert eye[1] - look[1] == pytest.approx(chase.CAMERA_UP * camera.camera.distance_scale)
@@ -202,7 +207,7 @@ def test_in_the_open_the_camera_stands_where_it_always_has(game):
 
 
 def test_in_the_open_the_camera_reads_no_ceiling(game, monkeypatch):
-    game.runner.distance = 200.0
+    game.runner.place(200.0)
     camera = follow(game, 0.5)
     asked = []
     course = game.runner.course
@@ -235,12 +240,12 @@ def test_the_camera_is_never_through_the_ceiling_and_glides_down_and_up():
     world = c.Course(1)
     cave = world.caves_between(0.0, 60000.0)[0]
     body = g.Game(world)
-    body.runner.distance = cave.start - 30.0
+    body.runner.place(cave.start - 30.0)
     body.runner.speed = 24.0
     camera = follow(body, 0.0)
     ups = []
     while body.runner.distance < cave.end + 30.0:
-        body.runner.distance += 24.0 / 60
+        body.runner.place(body.runner.distance + 24.0 / 60)
         camera.advance(FRAME)
         eye, look = eye_and_look(camera)
         near = body.runner.distance + chase.LOOK_AHEAD - chase.CAMERA_BACK + np.linspace(
@@ -268,7 +273,7 @@ def test_where_the_camera_is_ducked_it_stands_to_the_right_and_looks_across_to_t
 
 
 def test_in_the_open_the_camera_stands_square_behind_the_runner_and_looks_straight_ahead(game):
-    game.runner.distance = 200.0
+    game.runner.place(200.0)
     camera = follow(game, 0.0)
     camera.advance(FRAME)
     eye, look = eye_and_look(camera)
@@ -321,14 +326,15 @@ def test_the_camera_comes_in_to_a_wall_it_would_stand_in_and_never_inside_it():
     session = sess.Session(land)
     session.place(200.0)
     free = np.asarray(session.chase.camera.eye) - np.asarray(session.chase.camera.look)
-    # A wall across the arm, half way out from the look point.
-    look = np.asarray(session.chase.camera.look)
-    at = look + free / 2.0
+    # A wall across the arm, half way out from the runner to the camera.
+    feet = np.asarray(session.game.runner.character.position)
+    at = (feet + np.asarray(session.chase.camera.eye)) / 2.0
     session.physics.add_static(None, proxy=Proxy.box((20.0, 20.0, 0.2)), translation=tuple(at))
     session.physics.flush()
     for _ in range(60):
         session.chase.advance(FRAME)
-    arm = np.asarray(session.chase.camera.eye) - np.asarray(session.chase.camera.look)
-    assert np.linalg.norm(arm) < np.linalg.norm(free) / 2.0
-    assert np.linalg.norm(arm) >= chase.MIN_ARM - 0.01
+    eye = np.asarray(session.chase.camera.eye)
+    # The camera stood beyond the wall; it has come in to stand between the wall and the runner.
+    assert (np.asarray(session.chase.camera.look) + free)[2] > at[2] > eye[2]
+    assert -eye[2] < session.game.runner.distance - chase.MIN_ARM / 2.0
     session.close()

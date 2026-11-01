@@ -3,8 +3,9 @@ the caves add. No GL.
 
 :class:`~OpenGLContext.move.followcam.FollowCamera` does the following: the look point glides to
 a point a little ahead of the runner, the camera stands back from it and further back the faster
-the runner goes, and the arm is shortened to what a sphere swept along it meets (the ground, the
-walls and roof of a tunnel, a wall across the path). :class:`Chase` points the arm along the
+the runner goes, and the arm is shortened to what a sphere swept along it meets between the camera
+and the runner (the walls and roof of a tunnel, a wall across the path). The camera follows the
+runner where the frame draws it. :class:`Chase` points the arm along the
 runner's path, and under a low roof ducks the camera below it, to the side of the runner once it
 has sunk so that the runner does not hide what is ahead.
 """
@@ -30,8 +31,9 @@ JUMP_LIFT = 0.5
 #: How far ahead the trail's heading is measured, in metres.
 HEADING_AHEAD = 6.0
 #: The camera stands this far behind the point it looks at along the runner's path, and this
-#: far above it, in metres: above head height, with the runner's feet at the bottom of the frame.
-CAMERA_BACK = 5.1
+#: far above it, in metres: above head height, with the whole figure in the lower half of the
+#: picture, a stride's trailing foot and a slide included, and the top of a jump below its top.
+CAMERA_BACK = 6.2
 CAMERA_UP = 2.5
 #: The follow camera stands this much further off at full speed, as a fraction of its offset.
 PULL_BACK_MAX = 0.08
@@ -58,9 +60,10 @@ LOOK_ASIDE = 1.2
 SIDE_SINKING = 0.8
 #: Metres ahead of the camera whose ground it is kept above.
 FLOOR_AHEAD = 2.0
-#: The sphere the arm is swept with, and the shortest the arm is, in metres.
+#: The sphere the arm is swept with, and how far out along the arm past the runner the camera
+#: stays when the arm is pulled in, in metres.
 AVOID_RADIUS = 0.25
-MIN_ARM = 2.0
+MIN_ARM = 0.5
 #: The places the floor under the camera is read at, across and down the hill from it: where it
 #: stands and as far to the side as it steps, a metre behind, there and FLOOR_AHEAD on.
 _FLOOR_ACROSS = np.repeat([0.0, SIDE_STEP * (1.0 + PULL_BACK_MAX)], 3)
@@ -90,19 +93,33 @@ class Chase:
         #: How far the camera has sunk below where it stands in the open, and how fast it is sinking.
         self._sink = 0.0
         self._sinking = 0.0
+        #: Metres the jump lifts the view this frame, and how far down the hill the runner is drawn.
+        self._lift = 0.0
+        self._drawn = game.runner.distance
 
     def advance(self, dt: float) -> None:
-        """Move the camera on ``dt`` seconds: the point to look at, the glide to it and the rule."""
+        """Move the camera on ``dt`` seconds: the point to look at, the glide to it and the rule.
+
+        The camera follows the runner where the frame draws it (:attr:`Runner.drawn
+        <openglcontext_hill_runner.runner.Runner.drawn>`), so the figure keeps its place in the
+        picture whatever the frame rate. The lift of a jump is added to the camera after the glide,
+        so the view rises and falls with the jump as it happens. The runner is the camera's subject:
+        the arm is kept clear from the camera to the runner, so a log or a bough the runner is
+        about to pass, between it and the point looked at, does not pull the camera in.
+        """
         runner = self.game.runner
-        ahead = runner.distance + LOOK_AHEAD
-        along = runner.course.lane_x(runner.lane, ahead) - runner.course.lane_x(
-            runner.lane, runner.distance)
-        height = float(c.ground_height(ahead)) + HEIGHT + JUMP_LIFT * runner.height
+        x, d, height = runner.drawn
+        ahead = d + LOOK_AHEAD
+        along = runner.course.lane_x(runner.lane, ahead) - runner.course.lane_x(runner.lane, d)
         across = (runner.course.lane_x(runner.lane, ahead + 1.0)
                   - runner.course.lane_x(runner.lane, ahead)) * runner.speed
         fall = float(c.ground_height(ahead + 1.0) - c.ground_height(ahead)) * runner.speed
         self._dt = dt
-        self.camera.target((runner.x + along, height, -ahead), velocity=(across, fall, -runner.speed))
+        self._lift = JUMP_LIFT * height
+        self._drawn = d
+        middle = runner.world.ground(x, d) + height + runner.body_height / 2.0
+        self.camera.target((x + along, float(c.ground_height(ahead)) + HEIGHT, -ahead),
+                           velocity=(across, fall, -runner.speed), subject=(x, middle, -d))
         self.camera.advance(dt, runner.speed)
 
     def apply(self) -> None:
@@ -112,7 +129,7 @@ class Chase:
     def heading(self) -> float:
         """Which way the runner's path runs, in radians turned to the right of straight down the hill."""
         runner = self.game.runner
-        course, d = runner.course, runner.distance
+        course, d = runner.course, self._drawn
         return math.atan((course.lane_x(runner.lane, d + HEADING_AHEAD)
                           - course.lane_x(runner.lane, d)) / HEADING_AHEAD)
 
@@ -124,7 +141,9 @@ class Chase:
     # -- the rule the caves add --
     def _duck(self, eye: np.ndarray, look: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The camera behind the runner along its path, as low as the roof over it needs, and
-        stepped aside once it has sunk."""
+        stepped aside once it has sunk; both are lifted by the jump."""
+        lift = np.array([0.0, self._lift, 0.0])
+        eye, look = eye + lift, look + lift
         arm = eye - look
         back = math.hypot(float(arm[0]), float(arm[2]))
         turn = self.heading()
