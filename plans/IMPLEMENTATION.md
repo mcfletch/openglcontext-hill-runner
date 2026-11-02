@@ -50,13 +50,19 @@
   slide begun at landing read the capsule 0.55 m high for a frame (`JoltController.read`). A ballistic
   jump rose 2.04 m over a brow and 1.35 m on the steepest slope. Fixed: the runner is the camera's
   subject (`FollowCamera.target(subject=)`, the sweep starts where the arm passes it), logs and boughs
-  are out of the sweep (`HillBodies.crossings`), `snap` starts the glide settled, the camera follows
+  are out of the sweep (`HillBodies.barriers`, which since 2026-11-02 holds the walls too), `snap` starts the glide settled, the camera follows
   `Runner.drawn`, the lift is added after the glide, `CAMERA_BACK` is 6.2 m so the figure and a slide
   stay in the picture, and the runner keeps a jump on the rules' arc over the ground (`Runner._fly`).
   `tests/test_playthrough.py` holds the figure in the picture, in front of the camera and moving
   smoothly, at 30, 60 and 144 fps and through a 20 ms hitch; the suite before it stepped the camera
   with the runner's own step at the frame's length, set the rules' distance directly and never
   projected the runner through the camera.
+- Camera in tunnels (2026-11-02). In a tunnel the camera stands 1.1 m right of the path and looks 1.2 m
+  left of it, and a boulder wall in the path beside the runner overlapped the sweep's sphere where
+  the arm passes the runner: the sweep answered 0, the arm came in to half its length in one frame,
+  and the camera stood square behind the runner, then eased back out at 4 per second (seed 1, 45 m
+  into the cave: 1.15 m of sideways travel in a frame). Fixed: every barrier is out of the sweep, and
+  the camera's sweep meets the tunnel alone. `test_the_arm_holds_its_length_through_a_tunnel_with_walls_across_the_paths`.
 
 ## Open
 

@@ -319,6 +319,28 @@ def test_the_camera_stays_clear_of_the_floor_and_the_roof_of_the_tunnel(seed):
     session.close()
 
 
+@pytest.mark.parametrize('seed', [1, 2, 3])
+def test_the_arm_holds_its_length_through_a_tunnel_with_walls_across_the_paths(seed):
+    """Boulder walls stand in the paths beside the runner in a tunnel, where the camera has stepped
+    to the side: they do not pull the arm in to the runner, which showed as the view jumping
+    behind the runner and drifting back out."""
+    land = ls.Landscape(c.Course(seed))
+    cave = land.course.caves_between(0.0, 60000.0)[0]
+    session = sess.Session(land, demo=True)
+    runner = session.game.runner
+    session.place(cave.start - 80.0)
+    runner.speed = 24.0
+    arms = []
+    while runner.distance < cave.end + 20.0:
+        runner.speed = max(runner.speed, 24.0)
+        session.step(FRAME)
+        camera = session.chase.camera
+        arms.append(float(np.linalg.norm(np.asarray(camera.eye) - np.asarray(camera.look))))
+    session.close()
+    # The sink glides the arm by centimetres a frame; a wall in the arm's way took half of it at once.
+    assert np.abs(np.diff(arms)).max() < 0.15
+
+
 def test_the_camera_comes_in_to_a_wall_it_would_stand_in_and_never_inside_it():
     from OpenGLContext.physics.proxy import Proxy
 

@@ -8,9 +8,9 @@ Each chunk of the hill within reach of the runner has
 * and, where a cave runs through it, a static triangle mesh of the tunnel's walls and ceiling.
 
 The rules judge a hit from bands and lanes, so the barriers and the tunnel are bodies the runner's
-character walks through (``blocks_characters=False``): rays, the camera's sweep (all but the logs
-and boughs, :attr:`HillBodies.crossings`) and the coins a hit throws meet them, and the runner
-passes through an obstacle it is recovering from as the rules let it. The ground is solid.
+character walks through (``blocks_characters=False``): rays and the coins a hit throws meet them,
+and the runner passes through an obstacle it is recovering from as the rules let it. The camera's
+sweep meets the tunnel and not the obstacles. The ground is solid.
 
 The bodies of a chunk are made when it comes within :data:`AHEAD` metres and removed when it is
 more than :data:`BEHIND` metres behind.
@@ -97,10 +97,6 @@ class _Resident:
     walls: Body | None = None
 
 
-#: The kinds of obstacle a runner gets past by jumping or sliding, not by changing path.
-CROSSED = frozenset((c.Kind.LOW, c.Kind.HIGH))
-
-
 class HillBodies:
     """The bodies of the hill near the runner, kept current as the runner runs.
 
@@ -140,14 +136,16 @@ class HillBodies:
         return [thing for there in self._chunks.values() for thing in there.barriers]
 
     @property
-    def crossings(self) -> list[Body]:
-        """The bodies of the logs, rocks and boughs: what the runner jumps over or slides under.
+    def barriers(self) -> list[Body]:
+        """The bodies of the logs, boughs and boulder walls: what the runner jumps over, slides
+        under or hops past.
 
         The camera's sweep leaves them out. The runner passes them with the camera behind it, and
-        one crossing the arm hides the runner for a moment at most.
+        one meeting the arm, or the camera's step to the side of the path in a tunnel, would pull
+        the arm in to the runner at once and let it out again over the next second.
         """
         return [body for there in self._chunks.values() for thing, body in there.barriers.items()
-                if thing.kind in CROSSED]
+                if thing.kind is not c.Kind.CREVICE]
 
     def body_of(self, thing: "c.Obstacle | c.Coin") -> Body | None:
         """The body of an obstacle or a coin, or None where it has none: not near, or taken."""
