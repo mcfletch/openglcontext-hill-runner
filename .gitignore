@@ -13,3 +13,4 @@ dist/
 # than at plans/images/.
 /*.png
 .oglc-check-cache/
+.claude/
