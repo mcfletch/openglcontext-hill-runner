@@ -60,3 +60,20 @@ def test_a_grass_reach_that_draws_no_grass_is_refused(metres, capsys):
     with pytest.raises(SystemExit):
         parsed('--grass-reach', metres)
     assert 'more than zero' in capsys.readouterr().err
+
+
+def test_the_run_starts_at_the_line_and_the_ramp_unless_told_otherwise():
+    arguments = parsed()
+    assert (arguments.start_distance, arguments.speed) == (0.0, None)
+
+
+def test_the_run_can_start_down_the_hill_at_a_held_speed():
+    arguments = parsed('--start-distance', '3200', '--speed', '24')
+    assert (arguments.start_distance, arguments.speed) == (3200.0, 24.0)
+
+
+@pytest.mark.parametrize('option', ['--start-distance', '--speed'])
+def test_a_start_distance_or_speed_below_zero_is_refused(option, capsys):
+    with pytest.raises(SystemExit):
+        parsed(option, '-1')
+    assert 'zero' in capsys.readouterr().err

@@ -231,3 +231,17 @@ class TestScatteredInProcesses:
         remotes = [node._remote for node in cover.nodes]
         cover.shutdown()
         assert all(remote.closed for remote in remotes)
+
+
+@needs_art
+def test_each_node_reports_as_the_part_of_the_cover_it_is(land):
+    cover = g.Cover(w.forest_art(), land)
+    heard = []
+    try:
+        cover.report_to(lambda name, **fields: heard.append((name, fields)))
+        cover.fill((0.0, 0.0, -50.0))
+        cover.update((0.0, 0.0, -50.0))
+        staged = [fields for name, fields in heard if name == 'cover-staged']
+        assert {fields['cover'] for fields in staged} == {'grass', 'plants'}
+    finally:
+        cover.shutdown()

@@ -267,3 +267,24 @@ def test_the_slide_starts_again_from_nothing_after_it_has_ended(body):
     assert body.slide_age == 0.0
     body.slide()
     assert body.slide_age == 0.0 and body.slide_left == pytest.approx(r.SLIDE_TIME)
+
+
+def test_a_held_pace_is_the_speed_from_the_first_step_and_does_not_ramp(body):
+    body.pace = 40.0
+    run_for(body, 3.0)
+    assert body.speed == 40.0
+    assert body.distance == pytest.approx(120.0, rel=0.02)
+
+
+def test_a_held_pace_comes_back_after_a_fall(body):
+    body.pace = 18.0
+    body.knock_down()
+    body.get_up()
+    assert body.speed == 18.0
+
+
+def test_without_a_pace_a_fall_returns_to_the_start_speed(body):
+    run_for(body, 5.0)
+    body.knock_down()
+    body.get_up()
+    assert body.speed == r.START_SPEED

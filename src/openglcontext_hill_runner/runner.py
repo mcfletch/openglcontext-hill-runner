@@ -98,6 +98,9 @@ class Runner:
         self.offset = 0.0
         self.distance = 0.0
         self.speed = START_SPEED
+        #: A speed to hold, in metres a second, from the first step and after every fall, in place
+        #: of the climb from :data:`START_SPEED` to :data:`MAX_SPEED`; None leaves the climb.
+        self.pace: float | None = None
         self._slide_left = 0.0
         self._slide_age = 0.0
         self._slide_on_landing = False
@@ -269,9 +272,9 @@ class Runner:
         self._settle()
 
     def get_up(self) -> None:
-        """Stand and run again from :data:`START_SPEED`: the speed gained is lost."""
+        """Stand and run again from :data:`START_SPEED`, or at :attr:`pace`: the speed gained is lost."""
         self.stand_up(0.0)
-        self.speed = START_SPEED
+        self.speed = START_SPEED if self.pace is None else self.pace
         self.stunned = False
         self.character.get_up()
 
@@ -375,7 +378,8 @@ class Runner:
 
     def _run(self, dt: float) -> None:
         """The rules of a step of ``dt`` seconds, up to the move they give the character."""
-        self.speed = min(MAX_SPEED, self.speed + ACCELERATION * dt)
+        self.speed = (min(MAX_SPEED, self.speed + ACCELERATION * dt) if self.pace is None
+                      else self.pace)
         self.distance += self.speed * dt
         lanes = self.course.lanes_at(self.distance)
         if self.lane not in lanes:

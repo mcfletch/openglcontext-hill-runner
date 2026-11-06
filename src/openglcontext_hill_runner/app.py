@@ -109,6 +109,10 @@ class RunnerContext(RecordingMixin, Context):
     #: Whether the ground cover is scattered by processes of its own, which take no time from the
     #: frame, or by threads, which do.
     scatter_processes = True
+    #: How far down the hill a run starts, in metres, and the speed it holds, or None for the
+    #: climb from the start speed.
+    start_distance = 0.0
+    pace: float | None = None
     #: Whether the game opens on the main screen rather than running at once.
     main_menu = False
     #: The video to record the run to, or None to play.
@@ -167,6 +171,7 @@ class RunnerContext(RecordingMixin, Context):
                                processes=self.scatter_processes)
         else:
             self.cover.relocate(land)
+        self.cover.report_to(self.mark)
 
     def _start(self, seed: int) -> None:
         """Begin a run of the course ``seed`` makes."""
@@ -186,6 +191,12 @@ class RunnerContext(RecordingMixin, Context):
         self.session = Session(self.land, demo=self.demo, physics=self.physics, model=self.model,
                                clips=self.clips, walls=tiles.walls, platform=self.platform,
                                ragdoll_rig=rig)
+        runner = self.session.game.runner
+        runner.pace = self.pace
+        if self.pace is not None:
+            runner.speed = self.pace
+        if self.start_distance:
+            self.session.place(course.clear_start(self.start_distance))
         self.terrain = GeneratedTiles(tiles, reach=REACH, fovy=FOV, maker=tiles.maker)
         self._fog = Fog(color=HAZE, visibilityRange=HAZE_RANGE)
         self._sun = DirectionalLight(direction=SUN, color=(1.0, 0.96, 0.88),

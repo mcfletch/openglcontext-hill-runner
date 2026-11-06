@@ -670,3 +670,47 @@ def test_a_hit_throws_coins_into_the_physics_world(tmp_path):
     assert 'Traceback' not in result.stderr, result.stderr[-2000:]
     line = next(line for line in result.stdout.splitlines() if line.startswith('HITS'))
     assert line == 'HITS 1 SPILT 12 12', line
+
+
+STARTING_FAR = '''
+from openglcontext_hill_runner.app import RunnerContext
+
+
+class Far(RunnerContext):
+    frames = 0
+    seed = 1
+    demo = True
+    sound = False
+    photos = False
+    forest = True
+    start_distance = 3200.0
+    pace = 30.0
+
+    def OnIdle(self, *arguments):
+        type(self).frames += 1
+        if self.frames == 30:
+            runner = self.session.game.runner
+            print('RAN', round(runner.distance), runner.speed, flush=True)
+        return super().OnIdle(*arguments)
+
+
+Far.ContextMainLoop(size=(640, 360))
+'''
+
+
+@pytest.mark.needs_gl
+@pytest.mark.skipif(not _has_gl(), reason="no GL display available")
+def test_a_run_starts_down_the_hill_at_the_pace_it_is_given(tmp_path):
+    env = dict(os.environ)
+    env.update(OPENGLCONTEXT_PROFILE="core", OPENGLCONTEXT_DISABLE_FPS_DISPLAY="1",
+               OPENGLCONTEXT_HIDDEN="1", OPENGLCONTEXT_AUTO_EXIT_FRAMES="60")
+    script = tmp_path / "far.py"
+    script.write_text(STARTING_FAR)
+    result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True,
+                            text=True, timeout=240)
+    assert 'Traceback' not in result.stderr, result.stderr[-2000:]
+    ran = [line for line in result.stdout.splitlines() if line.startswith('RAN ')]
+    assert ran, result.stdout[-1000:]
+    _, distance, speed = ran[0].split()
+    assert 3205 < int(distance) < 3300      # it has run, not stood where it was put
+    assert float(speed) == 30.0

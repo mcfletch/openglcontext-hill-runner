@@ -5,7 +5,9 @@ nodes because the countries want them in different proportions: a meadow is gras
 ferns, a forest the other way about. The grass is grown taller than the forest demo draws it,
 so that near the trail it reads as grass seen from a runner's height and not as a lawn.
 """
+import functools
 import math
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -109,6 +111,11 @@ def scatter_maker(seed: int, caves: bool, art: str, reach: float, which: str) ->
     return CoverScatterMaker({'grass': grass, 'plants': plants}[which])
 
 
+def report_as(report: Callable[..., None], which: str, name: str, **fields: Any) -> None:
+    """``report`` called with ``name`` and ``fields``, and the node they come from."""
+    report(name, cover=which, **fields)
+
+
 class Cover:
     """The grass and the other plants of one hill, scattered about the camera on a worker.
 
@@ -141,6 +148,12 @@ class Cover:
         for which, node in (('grass', self.grass), ('plants', self.plants)):
             node.use_process(CoverProcess(
                 SCATTER, (course.seed, course.caves, self.art, self.reach, which)))
+
+    def report_to(self, report: Callable[..., None]) -> None:
+        """Have each node say what it does as ``report(name, cover=..., **fields)``: ``Context.mark``
+        puts it in the session's telemetry."""
+        for which, node in (('grass', self.grass), ('plants', self.plants)):
+            node.report = functools.partial(report_as, report, which)
 
     @property
     def nodes(self) -> list[GroundCover]:

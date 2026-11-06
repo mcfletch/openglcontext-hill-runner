@@ -384,3 +384,18 @@ def test_the_ceiling_at_one_place_is_what_it_is_for_a_run_of_places(seed):
     assert each == pytest.approx(list(world.ceiling(places)), abs=1e-12)
     assert all(isinstance(value, float) for value in each)
     assert any(np.isinf(each)) and any(np.isfinite(each))
+
+
+@pytest.mark.parametrize('distance', [0.0, 600.0, 3000.0, 3200.0, 5000.0])
+def test_a_clear_start_has_no_obstacle_on_it_or_just_ahead(distance):
+    course = c.Course(1)
+    start = course.clear_start(distance)
+    assert start >= distance
+    assert not course.obstacles_between(start - 3.0, start + 20.0)
+
+
+def test_a_start_that_is_already_clear_is_where_it_was_asked_for():
+    course = c.Course(1)
+    clear = next(d for d in range(3000, 4000)
+                 if not course.obstacles_between(d - 3.0, d + 20.0))
+    assert course.clear_start(float(clear)) == float(clear)

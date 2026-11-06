@@ -615,6 +615,17 @@ class Course:
                  for o in self.chunk(index).obstacles if start <= o.distance < end]
         return sorted(found, key=lambda o: o.distance)
 
+    def clear_start(self, distance: float, behind: float = 3.0, ahead: float = 20.0) -> float:
+        """The first distance from ``distance`` on with no obstacle within ``behind`` metres back
+        or ``ahead`` metres on: a place to start a run that is not inside an obstacle and leaves
+        the runner time to meet the next."""
+        start = max(0.0, distance)
+        while True:
+            near = self.obstacles_between(start - behind, start + ahead)
+            if not near:
+                return start
+            start = near[-1].distance + near[-1].depth + behind
+
     def coins_between(self, start: float, end: float) -> list[Coin]:
         """The coins lying in ``[start, end)``, nearest first."""
         found = [coin for index in range(chunk_index(start), chunk_index(end) + 1)

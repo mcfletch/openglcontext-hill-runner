@@ -38,6 +38,17 @@ def _metres(text: str) -> float:
     return metres
 
 
+def _not_below_zero(text: str) -> float:
+    """A number that is not below zero."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("%r is not a number" % text) from None
+    if value < 0.0:
+        raise argparse.ArgumentTypeError("%s is below zero" % text)
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The command line's options."""
     parser = argparse.ArgumentParser(description="An endless downhill runner for OpenGLContext")
@@ -56,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="how far from the runner the grass and plants are drawn as geometry, "
                              "in metres; further they are cards. A shorter reach is faster "
                              "(default %(default)s)")
+    parser.add_argument("--start-distance", type=_not_below_zero, default=0.0, metavar="METRES",
+                        help="start the run this far down the hill, to meet the country and the "
+                             "speed of a long run at once (default %(default)s)")
+    parser.add_argument("--speed", type=_not_below_zero, default=None, metavar="M/S",
+                        help="run at this speed from the start and hold it, in metres a second; "
+                             "the climb to top speed takes two minutes, and a speed above it "
+                             "stresses what streams in ahead of the runner")
     parser.add_argument("--no-scatter-process", action="store_true",
                         help="scatter the grass and plants on threads of the game's own, not in "
                              "processes of their own")
@@ -124,6 +142,8 @@ def main(argv: Any = None) -> None:
     RunnerContext.forest = not args.no_forest
     RunnerContext.grass_reach = args.grass_reach
     RunnerContext.scatter_processes = not args.no_scatter_process
+    RunnerContext.start_distance = args.start_distance
+    RunnerContext.pace = args.speed
     print(CONTROLS)
     size = tuple(args.size) if args.size else (1280, 720)
     if request is None:
