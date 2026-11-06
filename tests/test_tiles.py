@@ -246,3 +246,11 @@ def test_a_tile_made_as_data_in_another_process_is_the_tile_made_here(land, look
     for a, b in zip(there.pieces, here.pieces, strict=True):
         assert np.array_equal(a.geometry.positions, b.geometry.positions)
         assert np.array_equal(a.geometry.indices, b.geometry.indices)
+
+
+def test_a_tiles_meshes_are_unique_so_the_pass_does_not_hash_them_looking_for_a_copy(land, look):
+    index = c.chunk_index(land.zones[1].start)
+    scene, _ = t.HillTiles(land, look).generate(index)
+    meshes = [n.geometry for n in shapes_of(scene)]
+    assert meshes
+    assert all(mesh.unique for mesh in meshes)

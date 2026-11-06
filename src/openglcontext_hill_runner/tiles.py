@@ -263,7 +263,7 @@ class HillTiles:
             look.blendMode = BlendMode()
         mesh = PBRMesh(positions=geometry.positions, normals=geometry.normals,
                        texcoords=geometry.texcoords, tangents=geometry.tangents,
-                       indices=geometry.indices, colors=colours)
+                       indices=geometry.indices, colors=colours, unique=True)
         node = Shape(geometry=mesh, appearance=look)
         node.castShadow = casts
         return node
