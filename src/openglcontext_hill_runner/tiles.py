@@ -17,6 +17,7 @@ import numpy as np
 from OpenGLContext.loaders.tiles3d.boundingvolume import BoxBV
 from OpenGLContext.scenegraph.basenodes import Appearance, Group, PointLight, Shape
 from OpenGLContext.scenegraph.pbrmesh import PBRMesh
+from OpenGLContext.scenegraph.rendermodes import BlendMode
 from OpenGLContext.scenegraph.surfaces import Geometry, merge
 
 from openglcontext_hill_runner import course as c
@@ -251,11 +252,15 @@ class HillTiles:
               casts: bool = False, blend: bool = False) -> Any:
         """A shape of ``geometry`` wearing ``material``, tinted by ``colours`` per vertex.
 
-        ``casts`` makes it cast shadows; ``blend`` lets the alpha of ``colours`` show.
+        ``casts`` makes it cast shadows; ``blend`` lets the alpha of ``colours`` show, blended over
+        what is under it in the order the pass draws: the layers of a tile lie one over the other
+        already, and a ``BlendMode`` keeps them out of the weighted transparency pass, whose
+        full-screen targets cost a frame more than the layers need.
         """
         look = Appearance(material=material)
         if blend:
             look.alphaMode = 'BLEND'
+            look.blendMode = BlendMode()
         mesh = PBRMesh(positions=geometry.positions, normals=geometry.normals,
                        texcoords=geometry.texcoords, tangents=geometry.tangents,
                        indices=geometry.indices, colors=colours)

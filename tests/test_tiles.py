@@ -130,6 +130,17 @@ def test_the_overlay_is_blended_and_lies_a_hair_above_the_ground(land, look):
     assert len(p) < len(ground.positions)
 
 
+def test_the_overlay_blends_in_order_and_is_left_out_of_the_weighted_transparency_pass(land, look):
+    """Layers laid over the ground are in a fixed order already; weighting them would spend a
+    full-screen depth copy and two full-screen targets a frame on terrain."""
+    index = c.chunk_index(land.zones[1].start)
+    scene, _ = t.HillTiles(land, look).generate(index)
+    shapes = shapes_of(scene)
+    overlays = [n for n in shapes if n.appearance.alphaMode == 'BLEND']
+    assert overlays
+    assert not any(n.drawsWeighted() for n in overlays)
+
+
 def test_a_tile_without_trees_of_its_own_holds_fewer_vertices(land, look):
     forest = next(z for z in land.zones if z.biome is ls.Biome.FOREST and z.start > 300)
     index = c.chunk_index(forest.start + forest.length / 2)
