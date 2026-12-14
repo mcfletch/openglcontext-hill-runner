@@ -26,7 +26,7 @@ dependencies = [
     "OpenGLContext[glfw,video,audio]>=3.0.0a7",
     "opengl_extrusions>=1.2.1a1",
     "numpy>=2.0",
-    "PyOpenGL>=4.0.0a1",
+    "PyOpenGL>=4.0.0",
     "glfw>=2.5",
 ]
 

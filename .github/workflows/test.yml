@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa
 
-      # `--pre` because most of the stack (PyOpenGL 4.0.0a, PyVRML97 2.3.4b,
+      # `--pre` because most of the stack (PyVRML97 2.3.4b,
       # simpleparse 3.0.0a, TTFQuery 2.0.1a) carries pre-release versions, which
       # pip skips by default. Every dependency resolves from PyPI.
       - name: Install the game
