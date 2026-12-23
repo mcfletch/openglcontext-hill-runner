@@ -205,8 +205,8 @@ class Landscape:
         for row, lane in enumerate(c.ALL_LANES):
             if lane not in c.TRUNK:
                 gap[row] += (1.0 - grown) * FORK_PENALTY
-        gap = np.where(np.isfinite(positions), gap, np.inf).min(axis=0)
-        return gap.reshape(shape)
+        nearest: np.ndarray = np.where(np.isfinite(positions), gap, np.inf).min(axis=0)
+        return nearest.reshape(shape)
 
     # -- which country --
     def _zone_index(self, d: np.ndarray) -> np.ndarray:
