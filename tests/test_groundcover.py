@@ -241,6 +241,9 @@ def test_each_node_reports_as_the_part_of_the_cover_it_is(land):
         cover.report_to(lambda name, **fields: heard.append((name, fields)))
         cover.fill((0.0, 0.0, -50.0))
         cover.update((0.0, 0.0, -50.0))
+        # The scatter is made on a worker per node, and the next update stages what it made.
+        assert cover.wait(60.0)
+        cover.update((0.0, 0.0, -50.0))
         staged = [fields for name, fields in heard if name == 'cover-staged']
         assert {fields['cover'] for fields in staged} == {'grass', 'plants'}
     finally:
