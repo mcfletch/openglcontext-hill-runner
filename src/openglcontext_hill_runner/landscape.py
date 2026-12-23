@@ -13,7 +13,7 @@ trail and rises beside it, so a trail that wanders or forks makes its own valley
 """
 import enum
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from OpenGLContext.noise import fbm, ridged
@@ -319,7 +319,7 @@ class Landscape:
         x, d = np.broadcast_arrays(np.asarray(x, dtype=np.float64),
                                    np.asarray(distance, dtype=np.float64))
         stands = self._hill(d.ravel())
-        return self._blend(values, x, d) * (1.0 - stands.reshape(d.shape))
+        return cast('np.ndarray', self._blend(values, x, d) * (1.0 - stands.reshape(d.shape)))
 
     def _blend(self, values: "list[float]", x: Any, distance: Any) -> np.ndarray:
         return _mix(values, self.weights(x, distance))
