@@ -302,7 +302,8 @@ Watching.ContextMainLoop(size=(640, 360))
 def test_the_suns_shadow_maps_are_fitted_to_the_view_and_not_to_the_forest(tmp_path):
     env = dict(os.environ)
     env.update(OPENGLCONTEXT_RENDERER="pbr", OPENGLCONTEXT_IBL="full", OPENGLCONTEXT_PROFILE="core",
-               OPENGLCONTEXT_HIDDEN="1", OPENGLCONTEXT_AUTO_EXIT_FRAMES="40")
+               OPENGLCONTEXT_HIDDEN="1", OPENGLCONTEXT_AUTO_EXIT_FRAMES="40",
+               OPENGLCONTEXT_API="gl")  # the spy is on the GL pass's shadow maps
     script = tmp_path / "fit.py"
     script.write_text(SHADOW_FIT)
     result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
